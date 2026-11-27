@@ -2160,7 +2160,7 @@ void dl_client_cleanup (dlq_item_t *E)
  *		len		- Number of bytes in data.
  *
  *
- * Description:	TODO:  We perform reassembly of segments here if necessary.
+ * Description:	We perform reassembly of segments here if necessary.
  *	
  *------------------------------------------------------------------------------*/
 
@@ -2180,21 +2180,32 @@ static void dl_data_indication (ax25_dlsm_t *S, int pid, char *data, int len)
 	  if (pid != AX25_PID_SEGMENTATION_FRAGMENT) {
 	    server_rec_conn_data (S->chan, S->client, S->addrs[PEERCALL], S->addrs[OWNCALL], pid, data, len);
 	    return;
-	  } 
+	  }
 	  else if (data[0] & 0x80) {
 
 // Ready state, First segment.
+// There are two header bytes and then the actual data of len-2 bytes.
+// If len < 2, we have a negative data length.  Not good if byte count for memcpy.
+// Zero length segment would not make any sense either, so insist len >= 3.
 
-	    S->ra_following = data[0] & 0x7f;
-	    int total = (S->ra_following + 1) * (len - 1) - 1;		// len should be other side's N1
-	    S->ra_buff = cdata_new(data[1], NULL, total);
-	    S->ra_buff->size = total;	// max that we are expecting.
-	    S->ra_buff->len = len - 2;	// how much accumulated so far.
-	    memcpy (S->ra_buff->data, data + 2, len - 2);
+	    if (len >= 3) { 
+	      S->ra_following = data[0] & 0x7f;
+	      int total = (S->ra_following + 1) * (len - 1) - 1;		// len should be other side's N1
+	      S->ra_buff = cdata_new(data[1], NULL, total);
+	      S->ra_buff->size = total;	// max that we are expecting.
+	      S->ra_buff->len = len - 2;	// how much accumulated so far.
+	      memcpy (S->ra_buff->data, data + 2, len - 2);
+	    }
+	    else {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: First segment data length < 1.\n", S->stream_id);
+	      return;
+	    }
 	  }
 	  else {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Not first segment in ready state.\n", S->stream_id);
+	    return;
 	  }
 	}
 	else {
@@ -2234,20 +2245,33 @@ static void dl_data_indication (ax25_dlsm_t *S, int pid, char *data, int len)
 	  }
 	  else {
 
-// Reassembling data state, Not first segment.
+// Reassembling data state, NOT first segment.
+// There is one header byte and then the actual data of len-1 bytes.
+// If len < 1, we have a negative data length.  Not good if byte count for memcpy.
+// Zero length segment would not make any sense either, so insist len >= 2.
 
-	    S->ra_following = data[0] & 0x7f;
-	    if (S->ra_buff->len + len - 1 <= S->ra_buff->size) {
-	      memcpy (S->ra_buff->data + S->ra_buff->len, data + 1, len - 1);
-	      S->ra_buff->len += len - 1;
+	    if (len >= 2) { 
+	      S->ra_following = data[0] & 0x7f;
+	      if (S->ra_buff->len + len - 1 <= S->ra_buff->size) {
+	        memcpy (S->ra_buff->data + S->ra_buff->len, data + 1, len - 1);
+	        S->ra_buff->len += len - 1;
+	      }
+	      else {
+	        text_color_set(DW_COLOR_ERROR);
+	        dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Segments exceed buffer space.\n", S->stream_id);
+	        cdata_delete(S->ra_buff);
+	        S->ra_buff = NULL;
+	        return;
+	      }
 	    }
 	    else {
 	      text_color_set(DW_COLOR_ERROR);
-	      dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Segments exceed buffer space.\n", S->stream_id);
+	      dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Later segment length < 1.\n", S->stream_id);
 	      cdata_delete(S->ra_buff);
 	      S->ra_buff = NULL;
 	      return;
 	    }
+
 
 	    if (S->ra_following == 0) {
 // Last one.
@@ -6578,8 +6602,7 @@ static void select_t1_value (ax25_dlsm_t *S)
 	    S->t1v = (S->rc - 1) * 0.25 + S->srt * 2;
 
 	    //text_color_set(DW_COLOR_DEBUG);
-	    //dw_printf ("\n\nselect_t1_value, rc = %d, srt = %.3f, new t1v = %.3f    <<<<<<<<<<<<<<<<<<\n\n\n",
-		S->rc, S->srt, S->t1v);
+	    //dw_printf ("\n\nselect_t1_value, rc = %d, srt = %.3f, new t1v = %.3f    <<<<<<<<<<<<<<<<<<\n\n\n", S->rc, S->srt, S->t1v);
 	  }
 	}
 
