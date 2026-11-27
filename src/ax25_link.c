@@ -451,6 +451,37 @@ typedef struct ax25_dlsm_s {
 						// This gets cleared by sending any I, RR, RNR, REJ.
 						// Cleared when sending SREJ with F=1.
 
+#define EXPERIMENT_DEDUPE_RR 1
+#if EXPERIMENT_DEDUPE_RR
+	int rr_dedupe_nr;			// I ran into a situation where the other station was sending
+						// redundant RR responses F=1, all in the same transmission.
+						//
+						//	PEER>ME:(I cmd, n(s)=1, n(r)=7, p=1, pid=0xf0) ...
+						//	PEER>ME:(RR res, n(r)=7, f=1)
+						//	PEER>ME:(RR res, n(r)=7, f=1)
+						//	PEER>ME:(RR res, n(r)=7, f=1)
+						//
+						// I then send an I frame for each one of those, again
+						// all in a single transmission.
+						//
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//
+						// SREJ should be able to cope with it but BAD NEWS for REJ.
+						//
+						// I would like to try this experiment.
+						// - When receiving I frame with P=1, record n(r) here.
+						// - When receiving RR response with the n(r) here and F=1,
+						//		ignore it because it is redundant.
+						// - When receiving RR response with F=1 and the n(r) here
+						//		is -1 (none), record the n(r) and continue.
+						//
+						// Clear this variable when DCD changes.  The optimization
+						// should apply only to those within a single transmission.
+#endif
+
 // Timing.
 
 	float srt;				// Smoothed roundtrip time in seconds.
@@ -1020,6 +1051,9 @@ static ax25_dlsm_t *get_link_handle (char addrs[][AX25_MAX_ADDR_LEN], int num_ad
 	}
 	
 	p->state = state_0_disconnected;
+#if EXPERIMENT_DEDUPE_RR
+	p->rr_dedupe_nr = -1;
+#endif
 	p->t1_remaining_when_last_stopped = -999;		// Invalid, don't use.
 
 	p->magic2 = MAGIC2;
@@ -2312,6 +2346,9 @@ void lm_channel_busy (dlq_item_t *E)
 	      RESUME_T1;
 	      RESUME_TM201;
 	    }
+#if EXPERIMENT_DEDUPE_RR
+	    S->rr_dedupe_nr = -1;
+#endif
 	  }
 	}
 
@@ -2751,6 +2788,18 @@ void lm_data_indication (dlq_item_t *E)
 
 static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid, char *info_ptr, int info_len)
 {
+// My addition - see discussion with rr_dedupe_nr definition.
+
+#if EXPERIMENT_DEDUPE_RR
+	if (cr == cr_cmd && p) {
+	  S->rr_dedupe_nr = nr;
+	  if (s_debug_variables) {
+	    text_color_set(DW_COLOR_DEBUG);
+	    dw_printf ("rr_dedupe_nr set to %d by I command with P=%d\n", S->rr_dedupe_nr, p);
+	  }
+	}
+#endif
+
 	switch (S->state) {
 
 	  case 	state_0_disconnected:
@@ -3197,7 +3246,7 @@ static void i_frame_continued (ax25_dlsm_t *S, int p, int ns, int pid, char *inf
 		// Ask for missing frames when gap seen.
 		// In version 1.9 we use a more optimal approach of waiting until
 		// end of the incoming transmission when we have a better view of the situation.
-		// This makes it possible to generate a single SREJ-Multi covering all gaps
+		// This makes it possible to generate a single Multi-SREJ covering all gaps
 		// in incoming transmission and anything already missing before that.
 
 		// Now we do nothing here.	
@@ -3426,7 +3475,7 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 #if 0
 	  if (count > 1) {
 	    text_color_set(DW_COLOR_DEBUG);
-	    dw_printf ("----------- SREJ-Multi Span Debug ----------\n");
+	    dw_printf ("----------- Multi-SREJ Span Debug ----------\n");
 	    dw_printf ("\n");
 	    for (i = 1; i < count; i++) {
 	      dw_printf (" %d", askfor[i]);
@@ -3437,7 +3486,7 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 	    }
 	    dw_printf ("\n");
 	    dw_printf ("\n");
-	    dw_printf ("----------- SREJ-Multi Span Debug ----------\n");
+	    dw_printf ("----------- Multi-SREJ Span Debug ----------\n");
 	  }
 #endif
 
@@ -3532,6 +3581,27 @@ static void rr_rnr_frame (ax25_dlsm_t *S, int ready, cmdres_t cr, int pf, int nr
 {
 
 	// dw_printf ("rr_rnr_frame (ready=%d, cr=%d, pf=%d, nr=%d) state=%d\n", ready, cr, pf, nr, S->state);
+
+// My addition - see discussion with rr_dedupe_nr definition.
+
+#if EXPERIMENT_DEDUPE_RR
+	if (cr == cr_res && pf == 1 && ready) {
+	  if (nr == S->rr_dedupe_nr) {
+	    text_color_set(DW_COLOR_INFO);
+	    dw_printf ("Redundant RR response in the same transmission.\n");
+	    if (s_debug_variables) {
+	      text_color_set(DW_COLOR_DEBUG);
+	      dw_printf ("Ignore redundant RR response, rr_dedupe_nr=%d.\n", S->rr_dedupe_nr);
+	    }
+	    return;
+	  }
+	  S->rr_dedupe_nr = nr;
+	  if (s_debug_variables) {
+	    text_color_set(DW_COLOR_DEBUG);
+	    dw_printf ("rr_dedupe_nr set to %d by RR response with F=%d\n", S->rr_dedupe_nr, pf);
+	  }
+	}
+#endif
 
 	switch (S->state) {
 
@@ -3791,6 +3861,30 @@ static void rr_rnr_frame (ax25_dlsm_t *S, int ready, cmdres_t cr, int pf, int nr
 
 static void rej_frame (ax25_dlsm_t *S, cmdres_t cr, int pf, int nr)
 {
+
+// My addition - see discussion with rr_dedupe_nr definition.
+// We also saw a situation where peer TNC sent RR and REJ, with same n(s), in same transmission.
+// This caused us to resend the missing I frame, and beyond, up to the window size. Twice!
+// Ideally, we would like to ignore the preceding RR but that has already been processed.
+
+#if EXPERIMENT_DEDUPE_RR
+	if (cr == cr_cmd && pf == 0) {
+	  if (nr == S->rr_dedupe_nr) {
+	    text_color_set(DW_COLOR_INFO);
+	    dw_printf ("Redundant RR response and REJ command in the same transmission.\n");
+	    if (s_debug_variables) {
+	      text_color_set(DW_COLOR_DEBUG);
+	      dw_printf ("Ignore REJ after redundant RR, rr_dedupe_nr=%d.\n", S->rr_dedupe_nr);
+	    }
+	    return;
+	  }
+	  S->rr_dedupe_nr = nr;
+	  if (s_debug_variables) {
+	    text_color_set(DW_COLOR_DEBUG);
+	    dw_printf ("rr_dedupe_nr set to %d by REJ command with P=%d\n", S->rr_dedupe_nr, pf);
+	  }
+	}
+#endif
 
 	switch (S->state) {
 
@@ -4224,7 +4318,7 @@ static void srej_frame (ax25_dlsm_t *S, cmdres_t cr, int f, int nr, unsigned cha
 	
 	        invoke_retransmission(S);
 #endif
-	        S->rc = 0;
+	        SET_RC(0);
 	        enter_new_state (S, state_3_connected, __func__, __LINE__);
 	      }
 	    }
@@ -5884,6 +5978,7 @@ static void establish_data_link (ax25_dlsm_t *S)
 	pp = ax25_u_frame (S->addrs, S->num_addr, cmd, (S->modulo == 128) ? frame_type_U_SABME : frame_type_U_SABM, p, nopid, NULL, 0);
 	lm_data_request (S->chan, TQ_PRIO_1_LO, pp);
 	STOP_T3;
+	select_t1_value(S);	// My addition to use current rc value.
 	START_T1;
 	  
 } /* end establish_data_link */
@@ -5988,6 +6083,9 @@ static void transmit_enquiry (ax25_dlsm_t *S)
 	lm_data_request (S->chan, TQ_PRIO_1_LO, pp);
 
 	S->acknowledge_pending = 0;
+
+	select_t1_value(S);	// My enhancement. Without this we don't increase
+				// delays between poking the other station.
 	START_T1;
 
 } /* end transmit_enquiry */
@@ -6389,6 +6487,29 @@ static void check_need_for_response (ax25_dlsm_t *S, ax25_frame_type_t frame_typ
  *		Keeping with the spirit of increasing the time but keeping it sane,
  *		I increase the time linearly by a fraction of a second.
  *
+ * Usage:	This is (or should be) called in two situations:
+ *
+ *		(1) When things are progressing well, this should be called
+ *			after getting a response from our transmission.
+ *			As a first approximation, that might be when receiving one of:
+ *			- RR, RNR, or REJ response with F=1.  (F has different meaning for SREJ.)
+ *			- Maybe an I frame? But only the first one in a transmission. It looks
+ *			  we are doing this for all I frames.
+ *			- Others?
+ *			In this case we keep a running average of how long it
+ *			took other station to respond and we can fine tune working
+ *			frack value.
+ *
+ *		(2) When we are in a retry situation, either sending SABMe or poking
+ *			the other station with RR command P=1 to say:  Oye Como Va?
+ *			(I've seen another implemenation set P=1 on the last frame
+ *			in a transmission, but I don't think we do that.)
+ *			In this case we gradually increase the time between the
+ *			retries.  Not sure if that actually accomplishes anything.
+ *
+ *		Calling from anywhere else would probably mess up the calculation.
+ *		Maybe that is why I saw it get out of control in the past.
+ *
  *------------------------------------------------------------------------------*/
 
 
@@ -6396,6 +6517,8 @@ static void select_t1_value (ax25_dlsm_t *S)
 {
 	float old_srt = S->srt;
 
+	//text_color_set(DW_COLOR_ERROR);
+	//dw_printf ("\n\n>>>>>>>>>> select_t1_value(), rc=%d, t1_had_expired=%d\n", S->rc, S->t1_had_expired);
 
 // Erratum:  I don't think this test for RC == 0 is valid.
 // We would need to set RC to 0 whenever we enter state 3 and we don't do that.
@@ -6403,6 +6526,7 @@ static void select_t1_value (ax25_dlsm_t *S)
 // When things are going smoothly, it makes sense to fine tune timeout based on smoothed round trip time.
 // When in some other state, we might want to slowly increase the time to minimize collisions.
 // Maybe the solution is to set RC=0 when we enter state 3.
+// Resolution: My addition was to set RC=0 any place we enter state 3.
 
 // TODO: come back and revisit this.
 
@@ -6439,8 +6563,9 @@ static void select_t1_value (ax25_dlsm_t *S)
 	  S->t1v = S->srt * 2;
 	}
 	else {
-	
-	  if (S->t1_had_expired) {
+	  // I think following will always be true if rc != 0 so
+	  // this might be more complicated than necessary.
+	  if (S->rc == 1 || S->t1_had_expired) {
 
 	    // This goes up exponentially if implemented as documented!
 	    // For example, if we were trying to connect to a station which is not there, we
@@ -6450,7 +6575,11 @@ static void select_t1_value (ax25_dlsm_t *S)
 
 	    // NO! S->t1v = powf(2, S->rc+1) * S->srt;
 
-	    S->t1v = S->rc * 0.25 + S->srt * 2;
+	    S->t1v = (S->rc - 1) * 0.25 + S->srt * 2;
+
+	    //text_color_set(DW_COLOR_DEBUG);
+	    //dw_printf ("\n\nselect_t1_value, rc = %d, srt = %.3f, new t1v = %.3f    <<<<<<<<<<<<<<<<<<\n\n\n",
+		S->rc, S->srt, S->t1v);
 	  }
 	}
 
