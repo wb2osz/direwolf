@@ -571,13 +571,12 @@ void kiss_process_msg (unsigned char *kiss_msg, int kiss_len, int debug, struct 
 	  chan = (kiss_msg[0] >> 4) & 0xf;
 	}
 	cmd = kiss_msg[0] & 0xf;
+	int ackmodeseq = 0;
 
 	switch (cmd) 
 	{
 	  case KISS_CMD_DATA_FRAME:				/* 0 = Data Frame */
 	  case XKISS_CMD_ACKMODE:				/* 12 = ACKMODE Data Frame */
-
-	    int ackmodeseq = 0;
 
 	    // kissnet_copy clobbers first byte but we don't care
 	    // because we have already determined channel and command.
