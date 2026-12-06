@@ -77,13 +77,16 @@
 #define MAX_TESTED_VERSION 14
 
 #if (GPSD_API_MAJOR_VERSION < 5) || (GPSD_API_MAJOR_VERSION > MAX_TESTED_VERSION)
+#define DW_STR_HELPER(x) #x
+#define DW_STR(x) DW_STR_HELPER(x)
 #pragma message "Your version of gpsd might be incompatible with this application."
 #pragma message "The libgps application program interface (API) often"
 #pragma message "changes to be incompatible with earlier versions."
-// I could not figure out how to do value substitution here.
-#pragma message "You have libgpsd API version GPSD_API_MAJOR_VERSION."
-#pragma message "The last that has been tested is MAX_TESTED_VERSION."
+#pragma message "You have libgpsd API version " DW_STR(GPSD_API_MAJOR_VERSION) "."
+#pragma message "The last that has been tested is " DW_STR(MAX_TESTED_VERSION) "."
 #pragma message "Even if this builds successfully, it might not run properly."
+#undef DW_STR
+#undef DW_STR_HELPER
 #endif
 
 
