@@ -94,28 +94,92 @@
 #define PV_Classes_Procedures_Half_Duplex	0x2000
 #define PV_Classes_Procedures_Full_Duplex	0x4000
 
+// Optional Function bits.
 
-// The first byte must be of the form	1000 0xx0
-// The second byte must be of the form	1010 xx00
-// The third byte must be of the form	0000 0010
-// If we process the three byte "HDLC Optional Parameters" like
-// the other multibyte numeric fields, with the most significant
-// byte first, we end up with bit masks like this.
-// The bit order would be  7 6 5 4 3 2 1 0   15 14 13 12 11 10 9 8   23 22 21 20 19 18 17 16
+// The numbering of bits and the order over the wire can be a little confusing.
+// Octets are sent LSB (bit 0) first.
+// So, if we look at the order of the bits coming across the wire, they would be,
+// in left to right order:
+//
+//	0 1 2 3 4 5 6 7     	8 9 10 11 12 13 14 15		16 17 18 19 20 21 22 23
+//	First octet		Second octet			Third octet
+//
+// Example: Suppose first octet had REJ (1), SREJ (2), Extended Address (7) set.
+// Order coming across the wire, left to right, would be:
+//
+//	0 1 1 0 0 0 0 1
+//
+// Suppose the second octet had 16-bit FCS (11), TEST c/r (13), Modulo 128 (15) set.
+//
+//				0 0 0 1 0 1 0 1
+//
+// Same for the third octet with Synchronous Tx (17).
+//
+//								0 1 0 0 0 0 0 0
+//
+// Combine them in the order they come across the wire with HDLC, LSB bit 0 .. MSB bit 23,
+// in left to right order.
+//
+//	0 1 1 0 0 0 0 1		0 0 0 1 0 1 0 1		0 1 0 0 0 0 0 0
+//
+// Up to this point, the least significant bit is on the left because it comes across
+// the wire first.
+//
+// When describing binary numbers, in computer programs, we put the LSB on the right so
+// we need to use the reverse bit order for each of the bytes.
+//
+//	first byte	second byte	third byte
+//	10000110	10101000	00000010
+//	0x86		0xA8 		0x02
+//
+// That is precisely what we see in Figure 4.6, Typical XID Frame: 0x86, 0xA8, 0x02.
+// That is the order of the octets (bytes) over the wire.
+// We are now just writing it with the LSB on the right, not the left.
+//
+// Based on the spec:
+// - The first byte must be of the form		1000 0xx0
+// - The second byte must be of the form	1010 xx00
+// - The third byte must be of the form		0000 0010
+// (In reality we now use bit 21 for Mult-SREJ so make that third byte 00x0 0010.)
+//
+// An application might decide to handle the 3 bytes separately.
+//
+// Here we gather them into a single 32 bit variable to handle them as
+// a single unit rather than each byte separately.  Originally, the same
+// code for accumulating numeric values was used, resulting in a
+// confusing bit order.
+//
+//	(zeros)    (first byte)    (second byte)    (third byte)
+//
+// The final bit order came out to be in this confusing order:
+//     - - - - - - - -  7 6 5 4 3 2 1 0   15 14 13 12 11 10 9 8   23 22 21 20 19 18 17 16
+//                      (first octet)     (second octet)          (third octet)
+//
+// It would be more logical to arrange it like this:
+//     - - - - - - - -  23 22 21 20 19 18 17 16   15 14 13 12 11 10 9 8   7 6 5 4 3 2 1 0
+//                      (third octet)             (second octet)          (first octet)
+//
+// It all worked fine but the bit masks looked rather strange.
+//
+// Now the bit string is in the more obvious, not confusing, order in memory.
+// The over the air order is the same as it always was.
 
-#define PV_HDLC_Optional_Functions_REJ_cmd_resp		0x020000	// bit 1
-#define PV_HDLC_Optional_Functions_SREJ_cmd_resp	0x040000	// bit 2
-#define PV_HDLC_Optional_Functions_Extended_Address 	0x800000	// bit 7
+#define PV_HDLC_Optional_Functions_REJ_cmd_resp		(1<<1)		// 0x00000002	// bit 1
+#define PV_HDLC_Optional_Functions_SREJ_cmd_resp	(1<<2)		// 0x00000004	// bit 2
+#define PV_HDLC_Optional_Functions_Extended_Address 	(1<<7)		// 0x00000080	// bit 7
 
-#define PV_HDLC_Optional_Functions_Modulo_8		0x000400	// bit 10
-#define PV_HDLC_Optional_Functions_Modulo_128		0x000800	// bit 11
-#define PV_HDLC_Optional_Functions_TEST_cmd_resp	0x002000	// bit 13
-#define PV_HDLC_Optional_Functions_16_bit_FCS		0x008000	// bit 15
+#define PV_HDLC_Optional_Functions_Modulo_8		(1<<10)		// 0x00000400	// bit 10
+#define PV_HDLC_Optional_Functions_Modulo_128		(1<<11)		// 0x00000800	// bit 11
+#define PV_HDLC_Optional_Functions_TEST_cmd_resp	(1<<13)		// 0x00002000	// bit 13
+#define PV_HDLC_Optional_Functions_16_bit_FCS		(1<<15)		// 0x00008000	// bit 15
 
-#define PV_HDLC_Optional_Functions_Multi_SREJ_cmd_resp 	0x000020	// bit 21
-#define PV_HDLC_Optional_Functions_Segmenter	 	0x000040	// bit 22
+#define PV_HDLC_Optional_Functions_Synchronous_Tx	(1<<17)		// 0x00020000	// bit 17
+#define PV_HDLC_Optional_Functions_Multi_SREJ_cmd_resp 	(1<<21)		// 0x00200000	// bit 21
+#define PV_HDLC_Optional_Functions_Segmenter	 	(1<<22)		// 0x00400000	// bit 22
 
-#define PV_HDLC_Optional_Functions_Synchronous_Tx	0x000002	// bit 17
+// This is now possible because multi-byte numeric values are handled MSB first
+// but this bit string is handled in the opposite order to make the bit numbers
+// come out looking more reasonable.  The resulting functionality has not changed.
 
 
 /*-------------------------------------------------------------------
@@ -142,6 +206,25 @@
  *		2.2 or higher and enables the use of the segmenter/reassembler
  *		and selective reject."
  *
+ * Erratum:	That description does not sound quite right.  The reception of
+ *		XID does not necessarily enable the use of selective reject.
+ *		There is an option bit (2) indicating whether SJEJ is allowed.
+ *		Some implementations might also allow Multi-SREJ which is a
+ *		different bit (21).
+ *
+ *		There is a bit (22) for the Segmenter optional feature.  But...
+ *		Section 6.6 states, "The segmenter/reassembler procedure is only
+ *		enabled if both stations on the link are using AX.25 version
+ *		2.2 or higher."  This, and other segmenter mentions, makes it
+ *		sound mandatory rather than a negotiated option.
+ *
+ *		Currently, Dire Wolf always has this enabled for transmission.
+ *		It should probably negotiate it as an optional feature.
+ *		When user data, to be transmitted, is too large for the max
+ *		frame size, we could simply split it into multiple ordinary
+ *		frames.  This would be fine for applications that consider the
+ *		connected data to be a byte stream rather than records.
+ *
  *--------------------------------------------------------------------*/
 
 
@@ -159,6 +242,7 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 
 	result->full_duplex = G_UNKNOWN;
 	result->srej = srej_not_specified;
+	result->segmenter = 0;
 	result->modulo = modulo_unknown;
 	result->i_field_length_tx = G_UNKNOWN;
 	result->i_field_length_rx = G_UNKNOWN;
@@ -223,7 +307,11 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 // Each one has:
 //	- Identifier, enumerated value.
 //	- Length, number of bytes following.
-//	- Value, Most Significant byte first.
+//	- Byte order:
+//		- Numeric Values, Most Significant byte first.
+//		- Bit strings, Least Significant byte first.
+//			This first bit will end up as LSB and
+//			we are future proof if a 4th byte is ever added.
 
 	while (p < info + 4 + group_len) {
 
@@ -244,9 +332,23 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 	    return 0;
 	  }
 
+	  // Most parameter values are numeric with MSB first.
+	  // Optional Functions is a bit string.  Originally I gathered
+	  // it up like a numeric value but the feature bit masks were very
+	  // confusing.  Now we put first bit in the LSB and we are
+	  // future proofed in case option bits 24-31 are used later.
+
 	  int pval = 0;		// Parameter Value, 1, 2, 3, or 4 bytes.
+	  // Above guarantees that 1 <= plen <= 4.
 	  for (int j=0; j<plen; j++) {
-	    pval = (pval << 8) + *p++;
+	    if (pind == PI_HDLC_Optional_Functions) {
+	      // Bit string.  First bit over wire into LSB.
+	      pval |= *p++ << (j*8);
+	    }
+	    else {
+	      // Numeric value.
+	      pval = (pval << 8) + *p++;
+	    }
 	  }
 
 	  switch (pind) {
@@ -254,9 +356,15 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 	    case PI_Classes_of_Procedures:
 	      
 	      if ( ! (pval & PV_Classes_Procedures_Balanced_ABM)) {
+		// For a while some error messages were disabled due to:
 		//  https://groups.io/g/bpq32/topic/113348033#msg44169
-	        //text_color_set (DW_COLOR_ERROR);
-	        //dw_printf ("XID error: Expected Balanced ABM to be set.\n");	
+
+		// BPQ32 is sending bytes in wrong order.  That is the problem.
+		// https://groups.io/g/ax25/topic/122627436
+		// Re-enabling the error messages.  Call them warnings so it is not as scary.
+
+	        text_color_set (DW_COLOR_ERROR);
+	        dw_printf ("XID warning: Expected Balanced ABM to be set.\n");
 	      }
 
 	      if (pval & PV_Classes_Procedures_Half_Duplex && ! (pval & PV_Classes_Procedures_Full_Duplex)) {
@@ -268,9 +376,15 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 	        strlcat (desc, "Full-Duplex ", desc_size);
 	      }
 	      else {
+		// For a while some error messages were disabled due to:
 		//  https://groups.io/g/bpq32/topic/113348033#msg44169
-	        //text_color_set (DW_COLOR_ERROR);
-	        //dw_printf ("XID error: Expected one of Half or Full Duplex be set.\n");	
+
+		// BPQ32 is sending bytes in wrong order.  That is the problem.
+		// https://groups.io/g/ax25/topic/122627436
+		// Re-enabling the error messages.  Call them warnings so it is not as scary.
+
+	        text_color_set (DW_COLOR_ERROR);
+	        dw_printf ("XID warning: Expected one of Half or Full Duplex be set.\n");
 	        result->full_duplex = 0;
 	      }
 
@@ -289,6 +403,9 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 	      if (pval & PV_HDLC_Optional_Functions_Multi_SREJ_cmd_resp) {
 	        strlcat (desc, "Multi-SREJ ", desc_size);
 	      }
+	      if (pval & PV_HDLC_Optional_Functions_Segmenter) {
+	        strlcat (desc, "Segmenter ", desc_size);
+	      }
 
 	      if (pval & PV_HDLC_Optional_Functions_Multi_SREJ_cmd_resp) {
 	        result->srej = srej_multi;
@@ -305,6 +422,10 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 	        result->srej = srej_none;
 	      }
 
+	      if (pval & PV_HDLC_Optional_Functions_Segmenter) {
+	        result->segmenter = 1;
+	      }
+
 	      if ((pval & PV_HDLC_Optional_Functions_Modulo_8) && ! (pval & PV_HDLC_Optional_Functions_Modulo_128)) {
 	        result->modulo = modulo_8;
 	        strlcat (desc, "modulo-8 ", desc_size);
@@ -315,28 +436,34 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 	      }
 	      else {
 	        text_color_set (DW_COLOR_ERROR);
-	        dw_printf ("XID error: Expected one of Modulo 8 or 128 be set.\n");	
+	        dw_printf ("XID error: Expected one of Modulo 8 or 128 be set.\n");
 	      }
 
 	      if ( ! (pval & PV_HDLC_Optional_Functions_Extended_Address)) {
+		// For a while some error messages were disabled due to:
 		//  https://groups.io/g/bpq32/topic/113348033#msg44169
-	        //text_color_set (DW_COLOR_ERROR);
-	        //dw_printf ("XID error: Expected Extended Address to be set.\n");	
+
+		// BPQ32 is sending bytes in wrong order.  That is the problem.
+		// https://groups.io/g/ax25/topic/122627436
+		// Re-enabling the error messages.  Call them warnings so it is not as scary.
+
+	        text_color_set (DW_COLOR_ERROR);
+	        dw_printf ("XID warning: Expected Extended Address to be set.\n");
 	      }
 
 	      if ( ! (pval & PV_HDLC_Optional_Functions_TEST_cmd_resp)) {
 	        text_color_set (DW_COLOR_ERROR);
-	        dw_printf ("XID error: Expected TEST cmd/resp to be set.\n");	
+	        dw_printf ("XID warning: Expected TEST cmd/resp to be set.\n");
 	      }
 
 	      if ( ! (pval & PV_HDLC_Optional_Functions_16_bit_FCS)) {
 	        text_color_set (DW_COLOR_ERROR);
-	        dw_printf ("XID error: Expected 16 bit FCS to be set.\n");	
+	        dw_printf ("XID warning: Expected 16 bit FCS to be set.\n");
 	      }
 
 	      if ( ! (pval & PV_HDLC_Optional_Functions_Synchronous_Tx)) {
 	        text_color_set (DW_COLOR_ERROR);
-	        dw_printf ("XID error: Expected Synchronous Tx to be set.\n");	
+	        dw_printf ("XID warning: Expected Synchronous Tx to be set.\n");
 	      }
 
 	      break;
@@ -378,7 +505,7 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 
 	      if (pval < AX25_K_MAXFRAME_EXTENDED_MIN || pval > AX25_K_MAXFRAME_EXTENDED_MAX) {
 	        text_color_set (DW_COLOR_ERROR);
-	        dw_printf ("XID error: Window Size Tx, %d, is not in range of %d thru %d.\n", pval,
+	        dw_printf ("XID warning: Window Size Tx, %d, is not in range of %d thru %d.\n", pval,
 						AX25_K_MAXFRAME_EXTENDED_MIN, AX25_K_MAXFRAME_EXTENDED_MAX);
 	        result->window_size_rx = AX25_K_MAXFRAME_EXTENDED_DEFAULT;
 	      }
@@ -405,7 +532,7 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 
 	      if (pval < AX25_T1V_FRACK_MIN*1000 || pval > AX25_T1V_FRACK_MAX*1000) {
 	        text_color_set (DW_COLOR_ERROR);
-	        dw_printf ("XID error: T1 FRACK, %d mSec, is not in range of %d thru %d.\n", pval,
+	        dw_printf ("XID warning: T1 FRACK, %d mSec, is not in range of %d thru %d.\n", pval,
 				AX25_T1V_FRACK_MIN*1000, AX25_T1V_FRACK_MAX*1000);
 	        pval = AX25_T1V_FRACK_DEFAULT*1000;
 	      }
@@ -421,7 +548,7 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
 
 	      if (pval < AX25_N2_RETRY_MIN || pval > AX25_N2_RETRY_MAX) {
 	        text_color_set (DW_COLOR_ERROR);
-	        dw_printf ("XID error: N2 RETRY, %d, is not in range of %d thru %d.\n", pval,
+	        dw_printf ("XID warning: N2 RETRY, %d, is not in range of %d thru %d.\n", pval,
 				AX25_N2_RETRY_MIN, AX25_N2_RETRY_MAX);
 	        pval = AX25_N2_RETRY_DEFAULT;
 	      }
@@ -470,6 +597,10 @@ int xid_parse (unsigned char *info, int info_len, struct xid_param_s *result, ch
  *					  srej_none (use REJ), srej_single, srej_multi
  *					  As command, offer a menu of what I can handle.  (i.e. perhaps multiple bits set)
  *					  As response, take minimum of what is offered and what I can handle. (one bit set)
+ *
+ *			segmenter	- Should segmenter be used.
+ *					  As a command, we say yes, let's do it.
+ *					  As a response, record if the other station can handle it.
  *
  *			modulo	- 8 or 128.
  *
@@ -552,7 +683,7 @@ int xid_encode (struct xid_param_s *param, unsigned char *info, cmdres_t cr)
 {
 	unsigned char *p;
 	int len;
-	int x;
+	unsigned int x;
 	int m = 0;
 
 
@@ -596,7 +727,6 @@ int xid_encode (struct xid_param_s *param, unsigned char *info, cmdres_t cr)
 // Watch out for unknown values and do something reasonable.
 
 	*p++ = PI_HDLC_Optional_Functions;
-	*p++ = 3;
 
 	x = PV_HDLC_Optional_Functions_Extended_Address |
 		PV_HDLC_Optional_Functions_TEST_cmd_resp |
@@ -651,14 +781,33 @@ int xid_encode (struct xid_param_s *param, unsigned char *info, cmdres_t cr)
 	  }
 	}
 
+	if (param->segmenter) {
+	  x |= PV_HDLC_Optional_Functions_Segmenter;
+	}
+
 	if (param->modulo == modulo_128)
 	  x |= PV_HDLC_Optional_Functions_Modulo_128;
 	else	// includes modulo_8 and modulo_unknown
 	  x |= PV_HDLC_Optional_Functions_Modulo_8;
 
-	*p++ = (x >> 16) & 0xff;
-	*p++ = (x >> 8) & 0xff;
-	*p++ = x & 0xff;
+	// Currently, the spec allows only 24 options bits.
+	// We are ready if another 8 are added.
+	// Note that this is a bit string, not a numeric value,
+	// so the byte order is the opposite.
+
+	if (x & 0xff000000) {
+	  *p++ = 4;
+	  *p++ = x & 0xff;
+	  *p++ = (x >> 8) & 0xff;
+	  *p++ = (x >> 16) & 0xff;
+	  *p++ = (x >> 24) & 0xff;
+	}
+	else {
+	  *p++ = 3;
+	  *p++ = x & 0xff;
+	  *p++ = (x >> 8) & 0xff;
+	  *p++ = (x >> 16) & 0xff;
+	}
 
 // The rest are skipped if undefined values.
 
@@ -816,6 +965,7 @@ int main (int argc, char *argv[]) {
 	assert (n==1);
 	assert (param.full_duplex == 0);
 	assert (param.srej == srej_single);
+	assert (param.segmenter == 0);
 	assert (param.modulo == modulo_128);
 	assert (param.i_field_length_rx == 128);	
 	assert (param.window_size_rx == 2);
@@ -839,6 +989,7 @@ int main (int argc, char *argv[]) {
 
 	param.full_duplex = 1;
 	param.srej = srej_none;
+	param.segmenter = 0;
 	param.modulo = modulo_8;
 	param.i_field_length_rx = 2048;
 	param.window_size_rx = 3;
@@ -857,16 +1008,18 @@ int main (int argc, char *argv[]) {
 
 	assert (param2.full_duplex == 1);
 	assert (param2.srej == srej_none);
+	assert (param2.segmenter == 0);
 	assert (param2.modulo == modulo_8);
 	assert (param2.i_field_length_rx == 2048);
 	assert (param2.window_size_rx == 3);
 	assert (param2.ack_timer == 2345);
 	assert (param2.retries == 12);
 
-/* Other values, single srej. */
+/* Other values, single srej.  Segmenter this time. */
 
 	param.full_duplex = 0;
 	param.srej = srej_single;
+	param.segmenter = 1;
 	param.modulo = modulo_8;
 	param.i_field_length_rx = 61;
 	param.window_size_rx = 4;
@@ -885,6 +1038,7 @@ int main (int argc, char *argv[]) {
 
 	assert (param2.full_duplex == 0);
 	assert (param2.srej == srej_single);
+	assert (param2.segmenter == 1);
 	assert (param2.modulo == modulo_8);
 	assert (param2.i_field_length_rx == 61);
 	assert (param2.window_size_rx == 4);
@@ -896,6 +1050,7 @@ int main (int argc, char *argv[]) {
 
 	param.full_duplex = 0;
 	param.srej = srej_multi;
+	param.segmenter = 0;
 	param.modulo = modulo_128;
 	param.i_field_length_rx = 61;
 	param.window_size_rx = 4;
@@ -914,6 +1069,7 @@ int main (int argc, char *argv[]) {
 
 	assert (param2.full_duplex == 0);
 	assert (param2.srej == srej_multi);
+	assert (param2.segmenter == 0);
 	assert (param2.modulo == modulo_128);
 	assert (param2.i_field_length_rx == 61);
 	assert (param2.window_size_rx == 4);
@@ -925,6 +1081,7 @@ int main (int argc, char *argv[]) {
 
 	param.full_duplex = 0;
 	param.srej = srej_single;
+	param.segmenter = 0;
 	param.modulo = modulo_8;
 	param.i_field_length_rx = G_UNKNOWN;
 	param.window_size_rx = G_UNKNOWN;
@@ -943,6 +1100,7 @@ int main (int argc, char *argv[]) {
 
 	assert (param2.full_duplex == 0);
 	assert (param2.srej == srej_single);
+	assert (param2.segmenter == 0);
 	assert (param2.modulo == modulo_8);
 	assert (param2.i_field_length_rx == G_UNKNOWN);
 	assert (param2.window_size_rx == G_UNKNOWN);
@@ -963,6 +1121,7 @@ int main (int argc, char *argv[]) {
 
 	assert (param2.full_duplex == G_UNKNOWN);
 	assert (param2.srej == srej_not_specified);
+	assert (param2.segmenter == 0);
 	assert (param2.modulo == modulo_unknown);
 	assert (param2.i_field_length_rx == G_UNKNOWN);
 	assert (param2.window_size_rx == G_UNKNOWN);
