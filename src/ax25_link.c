@@ -1,7 +1,7 @@
 //
 //    This file is part of Dire Wolf, an amateur radio packet TNC.
 //
-//    Copyright (C) 2016, 2017, 2018, 2023, 2024, 2025  John Langner, WB2OSZ
+//    Copyright (C) 2016, 2017, 2018, 2023, 2024, 2025, 2026  John Langner, WB2OSZ
 //
 //    This program is free software: you can redistribute it and/or modify
 //    it under the terms of the GNU General Public License as published by
@@ -163,9 +163,10 @@
  *		Avoided unnecessary RR when I frame could take care of the ack.
  *		(This led to issue 132 where outgoing data sometimes got stuck in the queue.)
  *
- * Version 1.9, December 2025:
+ * Version 1.9, December 2025 - April 2026
  *
- *		Improve generation of SREJ frames.
+ *		Improve generation of SREJ frames by waiting for end of incoming transmission.
+ *		Interoperability testing with OpenTNC.
  *
  *------------------------------------------------------------------*/
 
@@ -239,11 +240,111 @@ enum dlsm_state_e {
 	state_3_connected = 3,
 	state_4_timer_recovery = 4,
 	state_5_awaiting_v22_connection = 5 };
+
+/*
+May 2026 - Considered this but found a better solutioin.
+
+	state_6_negotiating = 6,		// New for version 1.9
+	state_7_negotiation_wait = 7};		// New for version 1.9
+
+		What are these two new states?
+
+
+The ideal connection set up sequence looks like this for v2.2:
+
+	Originating station			Answering station
+	-------------------			-----------------
+		SABME		-->
+					<--	UA
+		XID cmd		-->
+					<--	XID resp
+				(Data transfer)
+
+That is all good when no frames get lost and everyone is progressing at a
+leisurely pace.  Consider the following:
+
+	Originating station			Answering station
+	-------------------			-----------------
+		SABME		-->
+					<--	UA
+		XID cmd, wind 32-->
+		(32 I frames)	-->
+					<--	XID resp, wind 16
+
+When the originating station receives UA, it goes into Connected state
+and thinks it is OK to blast out its default of 32 I frames.
+The answering station then sends an XID response with a lower window size limit.
+
+We have the same issue in the other direction.  The answering station could
+be a bulletin board system (BBS) which blasts out a greeting after sending
+UA and going into connected mode.
+
+	Originating station			Answering station
+	-------------------			-----------------
+		SABME		-->
+					<--	UA
+					<-- 	(32 I frames)
+		XID cmd, wind 16-->
+					<--	XID resp, wind 16
+
+After receiving 32 frames, it finally has a chance to say: Hold on there, Buckeroo!
+I can only handle an incoming window size of 16.
+IN THEORY (and I don't want to think about the case), one station could say it wants
+to use basic (mod 8) sequence numbers rather than extended (mod 128) which was
+established by the SABME, after the data transfer has begun.
+
+This can happen because the XID negation has its own "Management Data Link" (MDL) state
+machine which runs independently and processes incoming XID responses when in Connected
+or Timer Recovery states.
+
+I started going down the road of adding more variables and interlocks to pause
+data transfer before the negotiation was complete.  This meant more complication
+every place we checked if the other station was ready to receive data.  It got
+real messy real quickly.
+
+Rather than a separate, independent, XID negotiation state machine, I was thinking
+of adding two additional main states.
+
+Here is the general idea.
+
+When UA is received (by the originating station):
+
+	For mod 8:
+		Go into Connected state, as normal.
+	For mod 128:
+		Rather than going into Connected state, add a new "Negotiating" state.
+		In this new state, we send XID command periodically until receiving
+		an XID response or the maximum count is exceeded.
+		Then go into Connected state.
+
+When SABME is received (by the answering station):
+
+	Send UA frame.
+	mod 8:
+		Go into Connected state, as normal.
+	mod 128:
+		Rather than going into Connected state, add a new "Negotiation Wait" state.
+		When an XID command is received, send XID response then
+		go into Connected state.
+
+Disadvantages:
+	- Longer delay until data transfer begins. Less responsive for user.
+	- Really long delay if other station does not respond to XID command properly.
+
+Let's try this instead:
+
+	New idea, as suggested by Dave Platt:
+	Start off with very safe values until the XID negotiation is complete.
+	e.g. mod 128 SREJ window size might start at something like 4 or 8 and
+	then get negotiated to (hopefully) something larger.
+	Very little disruption to the code.
+	Data transfer can start sooner, making the experience more responsive.
+*/
 			
 
 typedef struct ax25_dlsm_s {
 
-	int magic1;				// Look out for bad pointer or corruption.
+	int magic1;				// Look out for bad pointer or corruption or use after free.
 #define MAGIC1 0x11592201
 
 	struct ax25_dlsm_s *next;		// Next in linked list.
@@ -350,6 +451,37 @@ typedef struct ax25_dlsm_s {
 						// This gets cleared by sending any I, RR, RNR, REJ.
 						// Cleared when sending SREJ with F=1.
 
+#define EXPERIMENT_DEDUPE_RR 1
+#if EXPERIMENT_DEDUPE_RR
+	int rr_dedupe_nr;			// I ran into a situation where the other station was sending
+						// redundant RR responses F=1, all in the same transmission.
+						//
+						//	PEER>ME:(I cmd, n(s)=1, n(r)=7, p=1, pid=0xf0) ...
+						//	PEER>ME:(RR res, n(r)=7, f=1)
+						//	PEER>ME:(RR res, n(r)=7, f=1)
+						//	PEER>ME:(RR res, n(r)=7, f=1)
+						//
+						// I then send an I frame for each one of those, again
+						// all in a single transmission.
+						//
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//	ME>PEER:(I cmd, n(s)=7, n(r)=1, p=0, pid=0xf0) ...
+						//
+						// SREJ should be able to cope with it but BAD NEWS for REJ.
+						//
+						// I would like to try this experiment.
+						// - When receiving I frame with P=1, record n(r) here.
+						// - When receiving RR response with the n(r) here and F=1,
+						//		ignore it because it is redundant.
+						// - When receiving RR response with F=1 and the n(r) here
+						//		is -1 (none), record the n(r) and continue.
+						//
+						// Clear this variable when DCD changes.  The optimization
+						// should apply only to those within a single transmission.
+#endif
+
 // Timing.
 
 	float srt;				// Smoothed roundtrip time in seconds.
@@ -446,6 +578,8 @@ typedef struct ax25_dlsm_s {
 						// The name is misleading because these are just blocks of
 						// data, not "I frames" at this point.  The name comes from
 						// the protocol specification.
+						// Renaming this field to something like pending_data_queue
+						// or outgoing_data_queue might reduce confusion.
 
 	cdata_t *txdata_by_ns[128];		// Data which has already been transmitted.
 						// Indexed by N(S) in case it gets lost and needs to be sent again.
@@ -532,6 +666,12 @@ static reg_callsign_t *reg_callsign_list = NULL;
 // asking for it again.  When we update V(A), we should be able to remove the saved
 // transmitted data, and everything preceding it, from S->txdata_by_ns[].
 
+// Possible improvement:  This macro contains a while loop that walks backwards
+// freeing buffers, but it could loop indefinitely if the modulo arithmetic wraps
+// unexpectedly (e.g., due to a corrupted va or modulo). Add a bounded iteration
+// (e.g., int guard = S->modulo; while (guard-- && ...)) to prevent an infinite
+// loop in the corrupted-state case.
+
 #define SET_VA(n) {	S->va = (n);								\
 		    	if (s_debug_variables) {						\
 			  text_color_set(DW_COLOR_DEBUG);					\
@@ -566,9 +706,9 @@ static reg_callsign_t *reg_callsign_list = NULL;
 
 #if 0
 #define AX25MODULO(n) ax25modulo((n), S->modulo, __FILE__, __func__, __LINE__)
-static int ax25modulo(int n, int m, const char *file, const char *func, int line)
+static inline int ax25modulo(int n, int m, const char *file, const char *func, int line)
 #else
-static int AX25MODULO(int n, int m, const char *file, const char *func, int line)
+static inline int AX25MODULO(int n, int m, const char *file, const char *func, int line)
 #endif
 {
 	if (m != 8 && m != 128) {
@@ -583,9 +723,9 @@ static int AX25MODULO(int n, int m, const char *file, const char *func, int line
 
 // Test whether we can send more or if we need to wait
 // because we have reached 'maxframe' outstanding frames.
-// Argument must be 'S'.
+// Argument must be state machine 'S'.
 
-#define WITHIN_WINDOW_SIZE(x) (x->vs != AX25MODULO(x->va + x->k_maxframe, x->modulo, __FILE__, __func__, __LINE__))
+#define WITHIN_WINDOW_SIZE(sm) (sm->vs != AX25MODULO(sm->va + sm->k_maxframe, sm->modulo, __FILE__, __func__, __LINE__))
 
 
 // Timer macros to provide debug output with location from where they are called.
@@ -873,6 +1013,7 @@ static ax25_dlsm_t *get_link_handle (char addrs[][AX25_MAX_ADDR_LEN], int num_ad
 	}
 
 // Create new data link state machine.
+// TODO: Should compare list length to some limit to catch situations where it goes crazy.
 
 	p = calloc (sizeof(ax25_dlsm_t), 1);
 	if (p == NULL) {
@@ -910,6 +1051,9 @@ static ax25_dlsm_t *get_link_handle (char addrs[][AX25_MAX_ADDR_LEN], int num_ad
 	}
 	
 	p->state = state_0_disconnected;
+#if EXPERIMENT_DEDUPE_RR
+	p->rr_dedupe_nr = -1;
+#endif
 	p->t1_remaining_when_last_stopped = -999;		// Invalid, don't use.
 
 	p->magic2 = MAGIC2;
@@ -1265,7 +1409,7 @@ void dl_data_request (dlq_item_t *E)
 	  dw_printf ("\") state=%d\n", S->state);
 	}
 
-// JWL - I think we want to discard if in disconnected state.
+// I think we want to discard if in disconnected state.
 // App could contine sending data after a disconnection.
 
 	if (S->state == state_0_disconnected) {
@@ -2016,7 +2160,7 @@ void dl_client_cleanup (dlq_item_t *E)
  *		len		- Number of bytes in data.
  *
  *
- * Description:	TODO:  We perform reassembly of segments here if necessary.
+ * Description:	We perform reassembly of segments here if necessary.
  *	
  *------------------------------------------------------------------------------*/
 
@@ -2036,21 +2180,32 @@ static void dl_data_indication (ax25_dlsm_t *S, int pid, char *data, int len)
 	  if (pid != AX25_PID_SEGMENTATION_FRAGMENT) {
 	    server_rec_conn_data (S->chan, S->client, S->addrs[PEERCALL], S->addrs[OWNCALL], pid, data, len);
 	    return;
-	  } 
+	  }
 	  else if (data[0] & 0x80) {
 
 // Ready state, First segment.
+// There are two header bytes and then the actual data of len-2 bytes.
+// If len < 2, we have a negative data length.  Not good if byte count for memcpy.
+// Zero length segment would not make any sense either, so insist len >= 3.
 
-	    S->ra_following = data[0] & 0x7f;
-	    int total = (S->ra_following + 1) * (len - 1) - 1;		// len should be other side's N1
-	    S->ra_buff = cdata_new(data[1], NULL, total);
-	    S->ra_buff->size = total;	// max that we are expecting.
-	    S->ra_buff->len = len - 2;	// how much accumulated so far.
-	    memcpy (S->ra_buff->data, data + 2, len - 2);
+	    if (len >= 3) { 
+	      S->ra_following = data[0] & 0x7f;
+	      int total = (S->ra_following + 1) * (len - 1) - 1;		// len should be other side's N1
+	      S->ra_buff = cdata_new(data[1], NULL, total);
+	      S->ra_buff->size = total;	// max that we are expecting.
+	      S->ra_buff->len = len - 2;	// how much accumulated so far.
+	      memcpy (S->ra_buff->data, data + 2, len - 2);
+	    }
+	    else {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: First segment data length < 1.\n", S->stream_id);
+	      return;
+	    }
 	  }
 	  else {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Not first segment in ready state.\n", S->stream_id);
+	    return;
 	  }
 	}
 	else {
@@ -2058,7 +2213,14 @@ static void dl_data_indication (ax25_dlsm_t *S, int pid, char *data, int len)
 // Reassembling data state
 
 	  if (pid != AX25_PID_SEGMENTATION_FRAGMENT) {
-	  	  
+
+	    // TODO: Possible improvement: A non-segment frame received during reassembly is correctly
+	    // identified as a protocol error, and the reassembly buffer is correctly discarded.
+	    // However, the frame is first sent to the client application, and then the error is
+	    // reported and the buffer discarded. The client now has an unreassembled partial
+	    // frame delivered as if it were complete. The error logging should come first;
+	    // the data should not be delivered at all in this error case.
+
 	    server_rec_conn_data (S->chan, S->client, S->addrs[PEERCALL], S->addrs[OWNCALL], pid, data, len);
 
 	    text_color_set(DW_COLOR_ERROR);
@@ -2083,20 +2245,33 @@ static void dl_data_indication (ax25_dlsm_t *S, int pid, char *data, int len)
 	  }
 	  else {
 
-// Reassembling data state, Not first segment.
+// Reassembling data state, NOT first segment.
+// There is one header byte and then the actual data of len-1 bytes.
+// If len < 1, we have a negative data length.  Not good if byte count for memcpy.
+// Zero length segment would not make any sense either, so insist len >= 2.
 
-	    S->ra_following = data[0] & 0x7f;
-	    if (S->ra_buff->len + len - 1 <= S->ra_buff->size) {
-	      memcpy (S->ra_buff->data + S->ra_buff->len, data + 1, len - 1);
-	      S->ra_buff->len += len - 1;
+	    if (len >= 2) { 
+	      S->ra_following = data[0] & 0x7f;
+	      if (S->ra_buff->len + len - 1 <= S->ra_buff->size) {
+	        memcpy (S->ra_buff->data + S->ra_buff->len, data + 1, len - 1);
+	        S->ra_buff->len += len - 1;
+	      }
+	      else {
+	        text_color_set(DW_COLOR_ERROR);
+	        dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Segments exceed buffer space.\n", S->stream_id);
+	        cdata_delete(S->ra_buff);
+	        S->ra_buff = NULL;
+	        return;
+	      }
 	    }
 	    else {
 	      text_color_set(DW_COLOR_ERROR);
-	      dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Segments exceed buffer space.\n", S->stream_id);
+	      dw_printf ("Stream %d: AX.25 Reassembler Protocol Error Z: Later segment length < 1.\n", S->stream_id);
 	      cdata_delete(S->ra_buff);
 	      S->ra_buff = NULL;
 	      return;
 	    }
+
 
 	    if (S->ra_following == 0) {
 // Last one.
@@ -2195,6 +2370,9 @@ void lm_channel_busy (dlq_item_t *E)
 	      RESUME_T1;
 	      RESUME_TM201;
 	    }
+#if EXPERIMENT_DEDUPE_RR
+	    S->rr_dedupe_nr = -1;
+#endif
 	  }
 	}
 
@@ -2634,6 +2812,18 @@ void lm_data_indication (dlq_item_t *E)
 
 static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid, char *info_ptr, int info_len)
 {
+// My addition - see discussion with rr_dedupe_nr definition.
+
+#if EXPERIMENT_DEDUPE_RR
+	if (cr == cr_cmd && p) {
+	  S->rr_dedupe_nr = nr;
+	  if (s_debug_variables) {
+	    text_color_set(DW_COLOR_DEBUG);
+	    dw_printf ("rr_dedupe_nr set to %d by I command with P=%d\n", S->rr_dedupe_nr, p);
+	  }
+	}
+#endif
+
 	switch (S->state) {
 
 	  case 	state_0_disconnected:
@@ -2834,7 +3024,7 @@ static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid
  *
  *		4.3.2.4. Selective Reject (SREJ) Command and Response
  *
- * 	(Erratum: SREJ is only response with F bit.)
+ * 	(Erratum: X.25 clearly states that SREJ is can only be response.  So it must be F bit.)
  *
  *		The selective reject, SREJ, frame is used by the receiving TNC to request retransmission of the single I frame
  *		numbered N(R). If the P/F bit in the SREJ frame is set to "1", then I frames numbered up to N(R)-1 inclusive are
@@ -3080,7 +3270,7 @@ static void i_frame_continued (ax25_dlsm_t *S, int p, int ns, int pid, char *inf
 		// Ask for missing frames when gap seen.
 		// In version 1.9 we use a more optimal approach of waiting until
 		// end of the incoming transmission when we have a better view of the situation.
-		// This makes it possible to generate a single SREJ-Multi covering all gaps
+		// This makes it possible to generate a single Multi-SREJ covering all gaps
 		// in incoming transmission and anything already missing before that.
 
 		// Now we do nothing here.	
@@ -3194,7 +3384,7 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 {
 	int f;			// Set if we are ack-ing one before.
 	int nr;
-	cmdres_t cr = cr_res;	// SREJ is always response.
+	cmdres_t cr = cr_res;	// X.25 clearly states that SREJ is always response.
 	int i;
 
 	packet_t pp;
@@ -3229,7 +3419,16 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 
 // Something is wrong!  We ask for more than the window size.
 
-	if (count > S->k_maxframe) {
+// This test was not exactly right because window sizes are not symmetrical.
+// k_maxframe is the number of I frames that can be sent to other
+// station without an ack.
+// However, the "count" should be compared to my receiving window
+// size which we don't have a variable for.  We are not running on
+// a memory constrained system so we can handle the maximum.
+// Perhaps we could keep track of what was agreed upon, during the
+// XID negotiation, and this could be a check on logic of other station.
+
+	if (count > AX25_K_MAXFRAME_EXTENDED_MAX) {	// previously S->k_maxframe
 
 	  text_color_set(DW_COLOR_ERROR);
 	  dw_printf ("INTERNAL ERROR - Extreme number of SREJ, %s line %d\n", __func__, __LINE__);
@@ -3265,8 +3464,8 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 	      dw_printf ("INTERNAL ERROR, additional nr=%d, modulo=%d, %s line %d\n", askfor[i], S->modulo, __func__, __LINE__);
 	    }
 
-	    // There is also a form to specify a range but I don't
-	    // think it is worth the effort to generate it.  Maybe later.
+	    // There is also a form to specify a span but this is not
+	    // generated yet.  Maybe later.  TODO?
 
 		// We can have a single sequence number like this:
 		//	xxxxxxx0
@@ -3281,10 +3480,40 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 		// Reference:  http://www.itu.int/rec/T-REC-X.25-199610-I/en/  Table 2-10/X.25
 		// See also:  resend_for_srej()
 
-	    info[info_len++] = askfor[i] << 1;
+	    // Do we have adjacent consequtive numbers?
+	    int first = askfor[i];
+	    int last = -1;	// -1 for none.
+	    while (i < count-1 && askfor[i+1] == ((askfor[i] + 1) & 0x7f)) {
+	      last = askfor[i+1];
+	      i++;
+	    }
+	    if (last >= 0) {
+	      info[info_len++] = (first << 1) | 1;
+	      info[info_len++] = (last << 1) | 1;
+	    }
+	    else{
+	      info[info_len++] = first << 1;
+	    }
 	  }
 
-	  f = 0;
+#if 0
+	  if (count > 1) {
+	    text_color_set(DW_COLOR_DEBUG);
+	    dw_printf ("----------- Multi-SREJ Span Debug ----------\n");
+	    dw_printf ("\n");
+	    for (i = 1; i < count; i++) {
+	      dw_printf (" %d", askfor[i]);
+	    }
+	    dw_printf ("\n");
+	    for (i = 0; i < info_len; i++) {
+	      dw_printf (" %d", (unsigned)info[i]);
+	    }
+	    dw_printf ("\n");
+	    dw_printf ("\n");
+	    dw_printf ("----------- Multi-SREJ Span Debug ----------\n");
+	  }
+#endif
+
 	  nr = askfor[0];
 	  f = (nr == S->vr);		// Set if we are asking for the next after
 					// the last one received in contiguous order.
@@ -3376,6 +3605,27 @@ static void rr_rnr_frame (ax25_dlsm_t *S, int ready, cmdres_t cr, int pf, int nr
 {
 
 	// dw_printf ("rr_rnr_frame (ready=%d, cr=%d, pf=%d, nr=%d) state=%d\n", ready, cr, pf, nr, S->state);
+
+// My addition - see discussion with rr_dedupe_nr definition.
+
+#if EXPERIMENT_DEDUPE_RR
+	if (cr == cr_res && pf == 1 && ready) {
+	  if (nr == S->rr_dedupe_nr) {
+	    text_color_set(DW_COLOR_INFO);
+	    dw_printf ("Redundant RR response in the same transmission.\n");
+	    if (s_debug_variables) {
+	      text_color_set(DW_COLOR_DEBUG);
+	      dw_printf ("Ignore redundant RR response, rr_dedupe_nr=%d.\n", S->rr_dedupe_nr);
+	    }
+	    return;
+	  }
+	  S->rr_dedupe_nr = nr;
+	  if (s_debug_variables) {
+	    text_color_set(DW_COLOR_DEBUG);
+	    dw_printf ("rr_dedupe_nr set to %d by RR response with F=%d\n", S->rr_dedupe_nr, pf);
+	  }
+	}
+#endif
 
 	switch (S->state) {
 
@@ -3635,6 +3885,30 @@ static void rr_rnr_frame (ax25_dlsm_t *S, int ready, cmdres_t cr, int pf, int nr
 
 static void rej_frame (ax25_dlsm_t *S, cmdres_t cr, int pf, int nr)
 {
+
+// My addition - see discussion with rr_dedupe_nr definition.
+// We also saw a situation where peer TNC sent RR and REJ, with same n(s), in same transmission.
+// This caused us to resend the missing I frame, and beyond, up to the window size. Twice!
+// Ideally, we would like to ignore the preceding RR but that has already been processed.
+
+#if EXPERIMENT_DEDUPE_RR
+	if (cr == cr_cmd && pf == 0) {
+	  if (nr == S->rr_dedupe_nr) {
+	    text_color_set(DW_COLOR_INFO);
+	    dw_printf ("Redundant RR response and REJ command in the same transmission.\n");
+	    if (s_debug_variables) {
+	      text_color_set(DW_COLOR_DEBUG);
+	      dw_printf ("Ignore REJ after redundant RR, rr_dedupe_nr=%d.\n", S->rr_dedupe_nr);
+	    }
+	    return;
+	  }
+	  S->rr_dedupe_nr = nr;
+	  if (s_debug_variables) {
+	    text_color_set(DW_COLOR_DEBUG);
+	    dw_printf ("rr_dedupe_nr set to %d by REJ command with P=%d\n", S->rr_dedupe_nr, pf);
+	  }
+	}
+#endif
 
 	switch (S->state) {
 
@@ -4039,6 +4313,15 @@ static void srej_frame (ax25_dlsm_t *S, cmdres_t cr, int f, int nr, unsigned cha
 	        //text_color_set(DW_COLOR_ERROR);
 	        //dw_printf ("state 4 timer recovery, send requested frame(s) \n");
 
+	        // TODO: Possible error: After resending the requested I frame(s), the
+	        // code always goes to state 3. But the retransmitted frame hasn't been
+	        // acknowledged yet: vs != va is still true. The protocol spec says we
+	        // should only go back to state 3 when vs == va (everything acknowledged).
+	        // Going to state 3 prematurely means T1 would not fire if those retransmitted
+	        // frames are lost, stalling the connection. The code comment above it even
+	        // notes this case as likely unreachable but still makes the transition anyway.
+	        // Compare with the vs == va check just above in the same block.
+
 	        int num_resent = resend_for_srej (S, nr, info, info_len);
 	        if (num_resent) {
 // my addition
@@ -4059,7 +4342,7 @@ static void srej_frame (ax25_dlsm_t *S, cmdres_t cr, int f, int nr, unsigned cha
 	
 	        invoke_retransmission(S);
 #endif
-	        S->rc = 0;
+	        SET_RC(0);
 	        enter_new_state (S, state_3_connected, __func__, __LINE__);
 	      }
 	    }
@@ -4076,81 +4359,96 @@ static void srej_frame (ax25_dlsm_t *S, cmdres_t cr, int f, int nr, unsigned cha
  *
  * Name:	resend_for_srej
  *
- * Purpose:	Resend the I frame(s) specified in SREJ response.
+ * Purpose:	Resend the I frame(s) specified in received SREJ response.
  *
  * Inputs:	S	- Data Link State Machine.
- *		nr	- N(R) from the frame.  Peer has asked for a resend of I frame with this N(S).
+ *		nr	- N(R) from the SREJ frame.  Peer has asked for a resend of I frame with this N(S).
  *		info	- Information field, might contain additional sequence numbers for Multi-SREJ.
  *		info_len - Information field length, bytes.
  *
  * Returns:	Number of frames sent.  Should be at least one.
  *
  * Description:	Simply resend requested frame(s).
- *		The calling context will worry about the F bit and other state stuff.
+ *		SREJ is allowed only for modulo 128.
  *
  *------------------------------------------------------------------------------*/
 
-static int resend_for_srej (ax25_dlsm_t *S, int nr, unsigned char *info, int info_len)
+// Was repeated code in a few places.
+// Should be called only from resend_for_srej.
+// i_frame_ns is seq number to send.
+// Returns 1 if I frame sent.  0 for error.
+
+static int inline resend_one_i_for_srej (ax25_dlsm_t *S, int i_frame_ns)
 {
 	cmdres_t cr = cr_cmd;
 	int i_frame_nr = S->vr;
-	int i_frame_ns = nr;
 	int p = 0;
-	int num_resent = 0;
-
-	// Resend I frame with N(S) equal to the N(R) in the SREJ.
-	// Additional sequence numbers can be in optional information part.
+	int ok = 0;
 
 	cdata_t *txdata = S->txdata_by_ns[i_frame_ns];
 
 	if (txdata != NULL) {
-	  packet_t pp = ax25_i_frame (S->addrs, S->num_addr, cr, S->modulo, i_frame_nr, i_frame_ns, p, txdata->pid, (unsigned char *)(txdata->data), txdata->len);
+	  packet_t pp = ax25_i_frame (S->addrs, S->num_addr, cr, S->modulo, i_frame_nr, i_frame_ns, p,
+				txdata->pid, (unsigned char *)(txdata->data), txdata->len);
 	  // dw_printf ("calling lm_data_request for I frame, %s line %d\n", __func__, __LINE__);
 	  lm_data_request (S->chan, TQ_PRIO_1_LO, pp);
-	  num_resent++;
+	  ok = 1;
 	}
 	else {
 	  text_color_set(DW_COLOR_ERROR);
 	  dw_printf ("Stream %d: INTERNAL ERROR for SREJ.  I frame for N(S)=%d is not available.\n", S->stream_id, i_frame_ns);
 	}
+	return (ok);
+}
+
+
+static int resend_for_srej (ax25_dlsm_t *S, int nr, unsigned char *info, int info_len)
+{
+	int num_resent = 0;
+
+	// Resend I frame with N(S) equal to the N(R) in the SREJ.
+
+	num_resent += resend_one_i_for_srej (S, nr);
 
 // Multi-SREJ if there is an information part.
 
-	int j;
-	for (j = 0; j < info_len; j++) {
+	for (int j = 0; j < info_len; j++) {
 
 		// We can have a single sequence number like this:
-		//    	xxx00000	(mod 8)
-		//	xxxxxxx0	(mod 128)
+		//	xxxxxxx0	(mod 128 only)
 		// or we can have span (mod 128 only) like this, with the first and last:
 		//	xxxxxxx1
 		//	xxxxxxx1
 		//
 		// Note that the sequence number is shifted left by one
 		// and if the LSB is set, there should be two adjacent bytes
-		// with it set.   Span is not implemented yet.
+		// with it set.
 		// Reference:  http://www.itu.int/rec/T-REC-X.25-199610-I/en/  Table 2-10/X.25
+		// It's a little confusing at first glance.  The illustration has wire bit
+		// order left to right, i.e. LSB first.  The LSB=1 indicates a span.
 		// See also:  send_srej_frames()
 
-	  if (S->modulo == 8) {
-	    // Actually. the X.25 spec clearly state that SREJ recovery is
-	    // prohibited for Basic (modulo 8).  Someone might still try it.
-	    // Maybe issue a warning and try to make it work?
-	    i_frame_ns = (info[j] >> 5) & 0x07;	// no provision for span.
-	  }
-	  else {
-	    i_frame_ns = (info[j] >> 1) & 0x7f;	// TODO: test LSB and possible loop here.
-	  }
+	  if (j < info_len-1 && (info[j] & 1) && (info[j+1] & 1)) {
 
-	  txdata = S->txdata_by_ns[i_frame_ns];
-	  if (txdata != NULL) {
-	    packet_t pp = ax25_i_frame (S->addrs, S->num_addr, cr, S->modulo, i_frame_nr, i_frame_ns, p, txdata->pid, (unsigned char *)(txdata->data), txdata->len);
-	    lm_data_request (S->chan, TQ_PRIO_1_LO, pp);
-	    num_resent++;
+	    // We have a span.
+
+	    int first = (info[j] >> 1) & 0x7f;
+	    int last = (info[j+1] >> 1) & 0x7f;
+	    j++;
+	    int i = first;
+	    num_resent += resend_one_i_for_srej (S, i);
+	    if (first != last) do {
+	      i = (i + 1) & 0x7f;
+	      num_resent += resend_one_i_for_srej (S, i);
+	    } while (i != last);
 	  }
 	  else {
-	    text_color_set(DW_COLOR_ERROR);
-	    dw_printf ("Stream %d: INTERNAL ERROR for Multi-SREJ.  I frame for N(S)=%d is not available.\n", S->stream_id, i_frame_ns);
+
+	    // Not a span.
+	    // Should issue protocol error if LSB is 1.
+
+	    int i = (info[j] >> 1) & 0x7f;
+	    num_resent += resend_one_i_for_srej (S, i);
 	  }
 	}
 	return (num_resent);
@@ -4170,7 +4468,10 @@ static int resend_for_srej (ax25_dlsm_t *S, int nr, unsigned char *info, int inf
  *
  *		extended - True for SABME.  False for SABM.
  *
- *		p	- Poll bit.   TODO:  What does it mean in this case?
+ *		p	- Poll bit.  What does it mean in this case?
+ *			  We always set it to 1.
+ *			  The UA response F is copied from the preceding SABMe P so
+ *			  we always expect the UA to have F=1.
  *
  * Description: This is a request, from the other end, to establish a connection.
  *
@@ -4210,6 +4511,31 @@ static int resend_for_srej (ax25_dlsm_t *S, int nr, unsigned char *info, int inf
 static void sabm_e_frame (ax25_dlsm_t *S, int extended, int p)
 {
 
+// Erratum: Protocol error was not detected.
+//
+// Why the P Bit Must Be 1:
+// The AX.25 protocol state machine relies on the Poll/Final (P/F) bit guarantee that
+// connection states between two stations stay perfectly synchronized.
+//
+// 1. Soliciting a Mandatory Response: When a station transmits an SABM or SABME frame,
+//    it is requesting to build a data link connection. Setting P=1 acts as an immediate,
+//    protocol-enforced demand to the receiving station, saying: "You must reply immediately
+//    to acknowledge this request."
+//
+// 2. Clearing the Response Ambiguity: The receiving station is required by the protocol
+//    rules to reply with either a UA (Unnumbered Acknowledgment) frame if it accepts the
+//    connection, or a DM (Disconnected Mode) frame if it rejects it. Crucially, that
+//    response must have the Final bit set to 1 (F=1).
+//
+// If a station were to erroneously send an SABM with P=0, the receiving station would
+// not be legally forced by the protocol state machine to return an F=1 response, breaking
+// the handshake mechanism and leaving the link initiation protocol hanging in limbo.
+
+	if (p != 1) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("Stream %d: AX.25 Protocol Error: Received SABMe has P=0.\n", S->stream_id);
+	}
+
 	switch (S->state) {
 
 	  case 	state_0_disconnected:
@@ -4227,8 +4553,8 @@ static void sabm_e_frame (ax25_dlsm_t *S, int extended, int p)
 	    }
 
 	    cmdres_t res = cr_res;
-	    int f = p;			// I don't understand the purpose of "P" in SABM/SABME
-					// but we dutifully copy it into "F" for the UA response.
+	    int f = p;			// See explanation at beginning of this function.
+
 	    int nopid = 0;		// PID is only for I and UI.
 
 	    packet_t pp = ax25_u_frame (S->addrs, S->num_addr, res, frame_type_U_UA, f, nopid, NULL, 0);
@@ -4343,7 +4669,7 @@ static void sabm_e_frame (ax25_dlsm_t *S, int extended, int p)
 	      // Through a very convoluted series of events, we ended up with
 	      // participants having different modulo values.  
 	      // Erratum: should be same for both states 3 & 4.
-	      // v1.9 if (S->state == state_4_timer_recovery) {
+	      // v1.9 removed if (S->state == state_4_timer_recovery) {
 	        if (extended) {
 	          set_version_2_2 (S);
 	        }
@@ -4370,9 +4696,8 @@ static void sabm_e_frame (ax25_dlsm_t *S, int extended, int p)
 	      SET_VR(0);
 	      SET_RC(0);	// My enhancement.  See Erratum note in select_t1_value.
 
-	      if (S->state == state_4_timer_recovery) {
-	        enter_new_state (S, state_3_connected, __func__, __LINE__);
-	      }
+	      // No harm if already in state 3.
+	      enter_new_state (S, state_3_connected, __func__, __LINE__);
 	    }
 	    break;
 	}
@@ -4725,11 +5050,18 @@ static void ua_frame (ax25_dlsm_t *S, int f)
 	    }
 	    break;
 
-	  case 	state_1_awaiting_connection:
 	  case 	state_5_awaiting_v22_connection:
+	  case 	state_1_awaiting_connection:
+
+// I expect F always to be 1.
+// SABMe always has P=1.  The UA response has F copied from the SABMe P.
+// The net effect is that we would ignore a UA with F=0, which should not happen.
 
 	    if (f == 1) {
-	      if (S->layer_3_initiated) {
+
+	      if (S->layer_3_initiated) {	// This means we sent SABMe and
+						// are expecting a UA in response.
+
 	        text_color_set(DW_COLOR_INFO);
 	        // TODO: add via if appropriate.
 	        dw_printf ("Stream %d: Connected to %s.  (%s)\n", S->stream_id, S->addrs[PEERCALL], S->state == state_5_awaiting_v22_connection ? "v2.2" : "v2.0");
@@ -4832,6 +5164,7 @@ static void ua_frame (ax25_dlsm_t *S, int f)
 	      dl_connection_terminated (S);
 	    }
 	    else {
+	      // DISC is always sent with P=1 and UA copies that bit so we should never see 0.
 	      if (s_debug_protocol_errors) {
 	        text_color_set(DW_COLOR_ERROR);
 	        dw_printf ("Stream %d: AX.25 Protocol Error D: UA received without F=1 when SABM or DISC was sent P=1.\n", S->stream_id);
@@ -4914,7 +5247,7 @@ static void frmr_frame (ax25_dlsm_t *S)
 
 	  case 	state_3_connected:
 	  case 	state_4_timer_recovery:
-	    
+
 	    if (s_debug_protocol_errors) {
 	      text_color_set(DW_COLOR_ERROR);
 	      dw_printf ("Stream %d: AX.25 Protocol Error K: FRMR not expected in state %d.\n", S->stream_id, S->state);
@@ -4952,7 +5285,7 @@ static void frmr_frame (ax25_dlsm_t *S)
 // To get here:
 //	We sent SABME.  (not SABM)
 //	Other side responded with UA so it understands v2.2.
-//	We sent XID command which puts us int the negotiating state.
+//	We sent XID command which puts us into the negotiating state.
 // Presumably this is in response to the XID and not something else.
 
 // Anyhow, we will fall back to v2.0 parameters.
@@ -4976,7 +5309,7 @@ static void frmr_frame (ax25_dlsm_t *S)
  *
  * Name:	ui_frame
  * 
- * Purpose:	Process XID frame for negotiating protocol parameters.
+ * Purpose:	Process UI frame.
  *
  * Inputs:	S	- Data Link State Machine.
  *
@@ -5363,7 +5696,7 @@ static void t1_expiry (ax25_dlsm_t *S)
 	    }
 	    else {
 	      cmdres_t cmd = cr_cmd;
-	      int p = 1;
+	      int p = 1;	// Always 1.
 	      int nopid = 0;
 
 	      packet_t pp;
@@ -5669,6 +6002,7 @@ static void establish_data_link (ax25_dlsm_t *S)
 	pp = ax25_u_frame (S->addrs, S->num_addr, cmd, (S->modulo == 128) ? frame_type_U_SABME : frame_type_U_SABM, p, nopid, NULL, 0);
 	lm_data_request (S->chan, TQ_PRIO_1_LO, pp);
 	STOP_T3;
+	select_t1_value(S);	// My addition to use current rc value.
 	START_T1;
 	  
 } /* end establish_data_link */
@@ -5773,6 +6107,9 @@ static void transmit_enquiry (ax25_dlsm_t *S)
 	lm_data_request (S->chan, TQ_PRIO_1_LO, pp);
 
 	S->acknowledge_pending = 0;
+
+	select_t1_value(S);	// My enhancement. Without this we don't increase
+				// delays between poking the other station.
 	START_T1;
 
 } /* end transmit_enquiry */
@@ -5812,7 +6149,7 @@ static void transmit_enquiry (ax25_dlsm_t *S)
  *		The next response frame returned to a supervisory command frame with the P bit set to "1", received during
  *		the information transfer state, is an RR, RNR or REJ response frame with the F bit set to "1".
  *
- * Erattum:	The flow chart says RR/RNR *command* but I'm confident it should be response.
+ * Erratum:	The flow chart says RR/RNR *command* but I'm confident it should be response.
  *
  * Erratum!	Ax.25 spec has nothing here for SREJ.  See X.25 2.4.6.11 for explanation.
  * 
@@ -6174,6 +6511,29 @@ static void check_need_for_response (ax25_dlsm_t *S, ax25_frame_type_t frame_typ
  *		Keeping with the spirit of increasing the time but keeping it sane,
  *		I increase the time linearly by a fraction of a second.
  *
+ * Usage:	This is (or should be) called in two situations:
+ *
+ *		(1) When things are progressing well, this should be called
+ *			after getting a response from our transmission.
+ *			As a first approximation, that might be when receiving one of:
+ *			- RR, RNR, or REJ response with F=1.  (F has different meaning for SREJ.)
+ *			- Maybe an I frame? But only the first one in a transmission. It looks
+ *			  we are doing this for all I frames.
+ *			- Others?
+ *			In this case we keep a running average of how long it
+ *			took other station to respond and we can fine tune working
+ *			frack value.
+ *
+ *		(2) When we are in a retry situation, either sending SABMe or poking
+ *			the other station with RR command P=1 to say:  Oye Como Va?
+ *			(I've seen another implemenation set P=1 on the last frame
+ *			in a transmission, but I don't think we do that.)
+ *			In this case we gradually increase the time between the
+ *			retries.  Not sure if that actually accomplishes anything.
+ *
+ *		Calling from anywhere else would probably mess up the calculation.
+ *		Maybe that is why I saw it get out of control in the past.
+ *
  *------------------------------------------------------------------------------*/
 
 
@@ -6181,6 +6541,8 @@ static void select_t1_value (ax25_dlsm_t *S)
 {
 	float old_srt = S->srt;
 
+	//text_color_set(DW_COLOR_ERROR);
+	//dw_printf ("\n\n>>>>>>>>>> select_t1_value(), rc=%d, t1_had_expired=%d\n", S->rc, S->t1_had_expired);
 
 // Erratum:  I don't think this test for RC == 0 is valid.
 // We would need to set RC to 0 whenever we enter state 3 and we don't do that.
@@ -6188,6 +6550,7 @@ static void select_t1_value (ax25_dlsm_t *S)
 // When things are going smoothly, it makes sense to fine tune timeout based on smoothed round trip time.
 // When in some other state, we might want to slowly increase the time to minimize collisions.
 // Maybe the solution is to set RC=0 when we enter state 3.
+// Resolution: My addition was to set RC=0 any place we enter state 3.
 
 // TODO: come back and revisit this.
 
@@ -6224,8 +6587,9 @@ static void select_t1_value (ax25_dlsm_t *S)
 	  S->t1v = S->srt * 2;
 	}
 	else {
-	
-	  if (S->t1_had_expired) {
+	  // I think following will always be true if rc != 0 so
+	  // this might be more complicated than necessary.
+	  if (S->rc == 1 || S->t1_had_expired) {
 
 	    // This goes up exponentially if implemented as documented!
 	    // For example, if we were trying to connect to a station which is not there, we
@@ -6235,7 +6599,10 @@ static void select_t1_value (ax25_dlsm_t *S)
 
 	    // NO! S->t1v = powf(2, S->rc+1) * S->srt;
 
-	    S->t1v = S->rc * 0.25 + S->srt * 2;
+	    S->t1v = (S->rc - 1) * 0.25 + S->srt * 2;
+
+	    //text_color_set(DW_COLOR_DEBUG);
+	    //dw_printf ("\n\nselect_t1_value, rc = %d, srt = %.3f, new t1v = %.3f    <<<<<<<<<<<<<<<<<<\n\n\n", S->rc, S->srt, S->t1v);
 	  }
 	}
 
@@ -6305,7 +6672,10 @@ static void set_version_2_2 (ax25_dlsm_t *S)
 					// Can be increased to multi with XID exchange.
 	S->modulo = 128;
 	S->n1_paclen = g_misc_config_p->paclen;
-	S->k_maxframe = g_misc_config_p->maxframe_extended;
+	// Try something new in version 1.9.
+	// Start out with a small safe value that everyone should
+	// be able to handle.  Hopefully, we can negotiate it higher.
+	S->k_maxframe = MIN(g_misc_config_p->maxframe_extended, AX25_K_MAXFRAME_EXTENDED_START_SAFE);
 	S->n2_retry = g_misc_config_p->retry;
 
 } /* end set_version_2_2 */
@@ -6576,20 +6946,20 @@ static void enter_new_state (ax25_dlsm_t *S, enum dlsm_state_e new_state, const 
 
 	assert (new_state >= 0 && new_state <= 5);
 
+	int new_indicator_on = (new_state == state_3_connected ||
+				new_state == state_4_timer_recovery);
 
-	if (( new_state == state_3_connected || new_state == state_4_timer_recovery) &&
-	       S->state != state_3_connected &&  S->state != state_4_timer_recovery ) {
+	int old_indicator_on = (S->state == state_3_connected ||
+				S->state == state_4_timer_recovery);
 
-	  ptt_set (OCTYPE_CON, S->chan, 1);		// Turn on connected indicator if configured.
+	if (new_indicator_on != old_indicator_on) {
+	  ptt_set (OCTYPE_CON, S->chan, new_indicator_on); // Change connected indicator if configured.
 	}
-	else if (( new_state != state_3_connected && new_state != state_4_timer_recovery) &&
-	         (  S->state == state_3_connected ||  S->state == state_4_timer_recovery ) ) {
 
-	  ptt_set (OCTYPE_CON, S->chan, 0);		// Turn off connected indicator if configured.
-							// Ideally we should look at any other link state machines
-							// for this channel and leave the indicator on if any
-							// are connected.  I'm not that worried about it.
-	}
+        // Ideally we should look at any other link state machines
+	// for this channel and turn the indicator on if any
+	// are connected.  I'm not that worried about it for now.
+	// Maybe if I ever test two concurrent connections on the same radio channel.
 
 	S->state = new_state;
 
@@ -6707,7 +7077,7 @@ static void initiate_negotiation (ax25_dlsm_t *S, struct xid_param_s *param)
 
 /*
  *	window_size_tx
- *	   This is the size of the transmit window that I will use when sending I‑frames.
+ *	   This is the size of the transmit window that I would like to use when sending I‑frames.
  *	   - The XID command tells the peer:
  *	      "I will send up to N unacknowledged frames at a time."
  *	   - It defines my outbound pipeline depth.
@@ -6715,8 +7085,18 @@ static void initiate_negotiation (ax25_dlsm_t *S, struct xid_param_s *param)
  *	   This initially comes from the configuration file EMAXFRAME but
  *	   can be scaled back by the XID exchange if the other side doesn't
  *	   have enough buffer space.  Also known as "k".
+ *
+ *	   In 1.9, we will try something new.  We ran into a case where we sent
+ *	   32 I frames immediately after connecting.  Later the XID negotiation
+ *	   revealed the other end could only handle 16 due to memory constraints.
+ *	   We will now start out with a smaller number, which should be safe, and
+ *	   hopefully negotiate up to something more reasonable.
  */
-	    param->window_size_tx = S->k_maxframe;
+	    param->window_size_tx = g_misc_config_p->maxframe_extended;
+	        // Previously used working S->k_maxframe but that
+		// is now limited to initial safe value.
+		// We want to ask permission for up to our default or
+		// other value specified by user by EMAXFRAME.
 
 /*
  *	window_size_rx
@@ -6765,7 +7145,7 @@ static void negotiation_response (ax25_dlsm_t *S, struct xid_param_s *param)
 
 	param->full_duplex = 0;
 
-// Other end might want 8.
+// Other end might want modulo 8.
 // Seems unlikely.  If it implements XID it should have modulo 128.
 // It would be REALLY BAD if we started out with 128, started exchanging
 // I Frames, then the XID exchange wanted to change it to 8.
@@ -6821,7 +7201,7 @@ static void negotiation_response (ax25_dlsm_t *S, struct xid_param_s *param)
 	    param->window_size_tx = MIN(param->window_size_tx, AX25_K_MAXFRAME_BASIC_MAX);
 	}
 
-// window_size_RX is what the other end is capable of.
+// window_size_RX is what the other end is capable of receiving.
 // We should not exceed that for our outgoing I frames.
 
 	if (param->window_size_rx == G_UNKNOWN) {
@@ -6829,25 +7209,29 @@ static void negotiation_response (ax25_dlsm_t *S, struct xid_param_s *param)
 		AX25_K_MAXFRAME_EXTENDED_DEFAULT : AX25_K_MAXFRAME_BASIC_DEFAULT;	// not specified, assume default.
 	}
 	else {
-	  param->window_size_rx = MIN(param->window_size_rx, S->k_maxframe);
+	  param->window_size_rx = MIN(param->window_size_rx, g_misc_config_p->maxframe_extended);
+	        // Previously used working S->k_maxframe but that
+		// is now limited to initial safe value.
 	}
 
 
 // Erratum: Unclear.  Is the Acknowledgement Timer before or after compensating for digipeaters
-// in the path?  e.g.  Typically TNCs use the FRACK parameter for this and it often defaults to 3.
+// in the path?
+// e.g.  Typically TNCs use the FRACK parameter for this and it often defaults to 3 or 4.
 // However, the actual timeout value might be something like FRACK*(2*m+1) where m is the number of
 // digipeaters in the path.  I'm assuming this is the FRACK value and any additional time, for 
 // digipeaters will be added in locally at each end on top of this exchanged value.
 
 	if (param->ack_timer == G_UNKNOWN) {
-	  param->ack_timer = 3000;		// not specified, set default.
+	  param->ack_timer = AX25_T1V_FRACK_DEFAULT * 1000;	// not specified, set default.
+								// In milliseconds here.
 	}
 	else {
 	  param->ack_timer = MAX(param->ack_timer, (int)(g_misc_config_p->frack * 1000));
 	}
 
 	if (param->retries == G_UNKNOWN) {
-	  param->retries = 10;		// not specified, set default.
+	  param->retries = AX25_N2_RETRY_DEFAULT;		// not specified, set default.
 	}
 	else {
 	  param->retries = MAX(param->retries, S->n2_retry);
@@ -6903,29 +7287,45 @@ static void complete_negotiation (ax25_dlsm_t *S, struct xid_param_s *param)
 	  }
 	}
 
-// window_size_TX from view point of other station.  What it wants to send.
-// Do anything with this?
+// window_size_TX from view point of other station.  What it would like to send.
+// I don't think we care because we can handle the maximum.
+// The alorithm doesn't have a place to put this value anyhow.
 
 	//if (param->window_size_tx != G_UNKNOWN) {
 	//  ...
 	//}
 
-// window_size_RX from view point of other station.
-// We might need to reduce our maxframe value if other station has lower limit.
+// window_size_RX from view point of other station.  What it can handle.
+// We might need to reduce our desired maxframe value if other station has lower limit.
+// Use minimum of what we offered (config emaxframe) and the reply.
+// Note that the initial working k_maxframe is a very small safe value until XID negotiation.
 
 	if (param->window_size_rx != G_UNKNOWN) {
-	  if (S->k_maxframe > param->window_size_rx) {
+
+	  //text_color_set (DW_COLOR_DEBUG);
+	  //dw_printf ("DEBUG: Working S->k_maxframe = %d\n", S->k_maxframe);
+	  //dw_printf ("DEBUG: Config file emaxframe = %d\n", g_misc_config_p->maxframe_extended);
+	  //dw_printf ("DEBUG: Peer max window_size_rx = %d\n", param->window_size_rx);
+	  S->k_maxframe = MIN(g_misc_config_p->maxframe_extended, param->window_size_rx);
+	  //dw_printf ("DEBUG: Final S->k_maxframe = %d\n", S->k_maxframe);
+	  if (S->k_maxframe != g_misc_config_p->maxframe_extended) {
 	    text_color_set (DW_COLOR_INFO);
-	    dw_printf ("Reducing our EMAXFRAME from %d to %d as result of XID exchange.\n",
-		S->k_maxframe, param->window_size_rx);
-	    S->k_maxframe = param->window_size_rx;
+	    dw_printf ("Using tx window %d rather than our config file emaxframe %d.\n",
+		S->k_maxframe, g_misc_config_p->maxframe_extended);
 	  }
 	}
+	else {
+	  // There was an XID response but it did not contain max rx window size.
+	  // Up to this point, we were using a very small safe initial value.
+	  // Switch to our config file value.
+	  S->k_maxframe = g_misc_config_p->maxframe_extended;
+	}
+
 
 // FIXME: revisit this.
 
 	if (param->ack_timer != G_UNKNOWN) {
-	  S->t1v = param->ack_timer * 0.001;
+	  S->t1v = param->ack_timer / 1000;
 	}
 
 	if (param->retries != G_UNKNOWN) {

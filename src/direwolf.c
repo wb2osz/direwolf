@@ -214,9 +214,10 @@ int main (int argc, char *argv[])
 	char L_opt_logfile[80];
 	char input_file[80];
 	char T_opt_timestamp[40];
-	
+	int T_opt_present = 0;	/* True when -T was specified on command line. */
+
 	int t_opt = 1;		/* Text color option. */
-	char o_opt[80] = "";	// Console capture received raw packets. 
+	char o_opt[80] = "";	// Console capture received raw packets.
 	char O_opt[80] = "";	// Console capture all output.
 
 	int a_opt = 0;		/* "-a n" interval, in seconds, for audio statistics report.  0 for none. */
@@ -315,7 +316,7 @@ int main (int argc, char *argv[])
 	}
 
 	// TODO: control development/beta/release by version.h instead of changing here.
-	// Print platform.  This will provide more information when people send a copy the information displayed.
+	// Print platform.  This will provide more information when people send a copy of the information displayed.
 
 	// Might want to print OS version here.   For Windows, see:
 	// https://msdn.microsoft.com/en-us/library/ms724451(v=VS.85).aspx
@@ -328,12 +329,15 @@ int main (int argc, char *argv[])
 
 	text_color_set(DW_COLOR_INFO);
 	//dw_printf ("Dire Wolf version %d.%d (%s) BETA TEST 1\n", MAJOR_VERSION, MINOR_VERSION, __DATE__);
-	dw_printf ("Dire Wolf DEVELOPMENT version %d.%d %s (%s)\n", MAJOR_VERSION, MINOR_VERSION, "D", __DATE__);
+	dw_printf ("Dire Wolf DEVELOPMENT version %d.%d %s (%s)\n", MAJOR_VERSION, MINOR_VERSION, "G", __DATE__);
 // B = new -dq & tcp_wmem
 // C = AX.25 v2.2 improvements
 // D = KISSPTY config.
+// E = hamlib 5
+// F = check IL2P CRC
+// G = multiple IGTXVIA
 // TBD? = AX.25 v2.2 negotiating status
-	//dw_printf ("Dire Wolf Release %d.%d,%d, October 2025\n", MAJOR_VERSION, MINOR_VERSION, PATCH_VERSION);
+	//dw_printf ("Dire Wolf Release %d.%d.%d, October 2025\n", MAJOR_VERSION, MINOR_VERSION, PATCH_VERSION);
 
 
 #if defined(ENABLE_GPSD) || defined(USE_HAMLIB) || defined(USE_CM108) || USE_AVAHI_CLIENT || USE_MACOS_DNSSD || USE_GPIOD
@@ -342,8 +346,12 @@ int main (int argc, char *argv[])
 	dw_printf (" gpsd");
  #endif
  #if defined(USE_HAMLIB)
-	dw_printf (" hamlib");
- #endif
+  #ifdef HAMLIB_VERSION_MAJOR
+	dw_printf (" hamlib-%d", HAMLIB_VERSION_MAJOR);
+  #else
+ 	dw_printf (" hamlib");
+  #endif
+#endif
  #if defined(USE_CM108)
 	dw_printf (" cm108-ptt");
  #endif
@@ -514,7 +522,7 @@ int main (int argc, char *argv[])
             break;
 #endif
 
-          case 'B':				/* -B baud rate and modem properties. */
+          case 'B':				/* -B bit rate and modem properties. */
 						/* Also implies modem type based on speed. */
 						/* Special case "AIS" rather than number. */
 	    if (strcasecmp(optarg, "AIS") == 0) {
@@ -768,6 +776,7 @@ int main (int argc, char *argv[])
 
           case 'T':				/* -T for receive timestamp. */
 	    strlcpy (T_opt_timestamp, optarg, sizeof(T_opt_timestamp));
+	    T_opt_present = 1;
             break;
 
 	  case 'e':				/* -e Receive Bit Error Rate (BER). */
@@ -922,11 +931,17 @@ int main (int argc, char *argv[])
           audio_config.achan[0].modem_type = MODEM_QPSK;
           audio_config.achan[0].mark_freq = 0;
           audio_config.achan[0].space_freq = 0;
-	  audio_config.achan[0].baud = 2400;
+	  audio_config.achan[0].baud = 2400;	// FIXME: Change variable name to bps.
+						// Didn't matter with only AFSK but now it does.
 	}
 	if (J_opt) {
 
-	  // V.26 compatible with MFJ and maybe others.
+	  // V.26 compatible with MFJ-2400.
+	  // AEA PK232-2400 and Kantronics KPC-2400 used the same EXAR XR-2123
+	  // PSK modem chip which implements the V.26 / Bell 201 standard.
+	  // I don't know if they were compatible without access to the devices
+	  // or an audio recording from them.
+	  // 
 	  //   Example:   -B 2400 -J     or simply   -J
 
 	  audio_config.achan[0].v26_alternative = V26_B;
@@ -956,7 +971,9 @@ int main (int argc, char *argv[])
 	    audio_config.achan[0].upsample = U_opt;
 	}
 
-	strlcpy(audio_config.timestamp_format, T_opt_timestamp, sizeof(audio_config.timestamp_format));
+	if (T_opt_present) {
+	  strlcpy(audio_config.timestamp_format, T_opt_timestamp, sizeof(audio_config.timestamp_format));
+	}
 
 	// temp - only xmit errors.
 
@@ -1009,7 +1026,8 @@ int main (int argc, char *argv[])
 	    if (audio_config.achan[0].il2p_max_fec == 0) {
 	      text_color_set(DW_COLOR_ERROR);
 	      dw_printf ("It is highly recommended that 1, rather than 0, is used with -I for best results.\n");
-	    }
+	      dw_printf ("Minimum FEC option has been removed from IL2P 0.6 specification.\n");
+    	    }
 	    audio_config.achan[0].il2p_invert_polarity = 0;	// normal
 	}
 
@@ -1019,6 +1037,7 @@ int main (int argc, char *argv[])
 	    if (audio_config.achan[0].il2p_max_fec == 0) {
 	      text_color_set(DW_COLOR_ERROR);
 	      dw_printf ("It is highly recommended that 1, rather than 0, is used with -i for best results.\n");
+	      dw_printf ("Minimum FEC option has been removed from IL2P 0.6 specification.\n");
 	    }
 	    audio_config.achan[0].il2p_invert_polarity = 1;	// invert for transmit
 	    if (audio_config.achan[0].baud == 1200) {
@@ -1177,7 +1196,7 @@ int main (int argc, char *argv[])
 	kissnet_init (&misc_config);
 
 #if (USE_AVAHI_CLIENT|USE_MACOS_DNSSD)
-	if (misc_config.kiss_port[0] > 0 && misc_config.dns_sd_enabled)
+	if (misc_config.dns_sd_enabled)
 	  dns_sd_announce(&misc_config);
 #endif
 
@@ -1243,6 +1262,8 @@ int main (int argc, char *argv[])
  *		retries	- Level of bit correction used.
  *		spectrum - Display of how well multiple decoders did.
  *
+ * Returns:	1 if it should be given to Data Link State Machine for consideration.
+ *		0 if not.
  *
  * Description:	Print decoded packet.
  *		Optionally send to another application.
@@ -1251,7 +1272,7 @@ int main (int argc, char *argv[])
 
 // TODO:  Use only one printf per line so output doesn't get jumbled up with stuff from other threads.
 
-void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alevel_t alevel, fec_type_t fec_type, retry_t retries, char *spectrum)
+int app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alevel_t alevel, fec_type_t fec_type, retry_t retries, char *spectrum)
 {	
 	
 	char stemp[500];
@@ -1378,9 +1399,9 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 	  text_color_set(DW_COLOR_ERROR);
 	  dw_printf ("Audio input level is too high. This may cause distortion and reduced decode performance.\n");
 	  dw_printf ("Solution is to decrease the audio input level.\n");
-	  dw_printf ("Setting audio input level so most stations are around 50 will provide good dyanmic range.\n");
+	  dw_printf ("Setting audio input level so most stations are around 50 will provide good dynamic range.\n");
 	}
-	else if (alevel.rec < 5 && audio_config.chan_medium[chan] == MEDIUM_RADIO
+	else if (alevel.rec != -1 && alevel.rec < 5 && audio_config.chan_medium[chan] == MEDIUM_RADIO
 	         && subchan != SUBCHAN_NETTNC && subchan != SUBCHAN_SERTNC) {
 
 	  text_color_set(DW_COLOR_ERROR);
@@ -1464,16 +1485,22 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 	  dw_printf ("(%s)", desc);
 	  if (ftype == frame_type_U_XID) {
 	    struct xid_param_s param;
-	    char info2text[150];
+	    char info2text[256];
 
 	    xid_parse (pinfo, info_len, &param, info2text, sizeof(info2text));
 	    dw_printf (" %s\n", info2text);
 	  }
 	  else if (ftype == frame_type_S_SREJ) {
 	    // Additional sequence numbers can be in the info part.
-	    // This does not handle the range case, which we don't generate.
 	    for (int j = 0; j < info_len; j++) {
-	      dw_printf (" +%d", (unsigned int)(pinfo[j]) >> 1);
+	      if (j < info_len-1 && (pinfo[j] & 1) && (pinfo[j+1] & 1)) {
+	        // Span with first thru last.
+	        dw_printf (" +%d-%d", (unsigned int)(pinfo[j]) >> 1, (unsigned int)(pinfo[j+1]) >> 1);
+	        j++;
+	      }
+	      else {
+	        dw_printf (" +%d", (unsigned int)(pinfo[j]) >> 1);
+	      }
 	    }
 	    dw_printf ("\n");
 	  }
@@ -1493,7 +1520,6 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 	  ax25_safe_print ((char *)pinfo, info_len, ( ! ax25_is_aprs(pp)) && ( ! d_u_opt) );
 	  dw_printf ("\n");
 	}
-
 
 // Also display in pure ASCII if non-ASCII characters and "-d u" option specified.
 
@@ -1523,9 +1549,35 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 	  dw_printf ("------\n");
 	}
 
+// We have a command line option to randomly drop some percentage
+// of incoming frames received over the radio.  This is mostly
+// for testing connected mode REJ/SREJ recovery when frames get lost.
+// Previously, this was done in multimodem.c.  It mentioned that a frame
+// was intentionally dropped but we did now what it was.
+// In version 1.9, try putting the test here instead, just after the
+// frame was printed in human readable form but before any processing
+// is done with it.  This should provide better visibility for debugging.
+// This should only apply to channels corresponding to internal modems,
+// i.e. not for Internet or other virtual channel.
+
+	if (audio_config.recv_error_rate != 0 &&
+		audio_config.chan_medium[chan] == MEDIUM_RADIO) {
+
+	  float r = (float)(rand()) / (float)RAND_MAX;		// Random, 0.0 to 1.0
+
+	  //text_color_set(DW_COLOR_INFO);
+	  //dw_printf ("TEMP DEBUG.  recv error rate = %d\n", .audio_config.recv_error_rate);
+
+	  if (audio_config.recv_error_rate / 100.0 > r) {
+	    text_color_set(DW_COLOR_INFO);
+	    dw_printf ("Intentionally dropping incoming frame above.  Recv Error rate = %d per cent.\n", audio_config.recv_error_rate);
+	    // Don't delete pp; it is done by caller.
+	    return 0;
+	  }
+	}
 
 /*
- * Decode the contents of UI frames and display in human-readable form.
+ * Decode the Information part of UI frames and display in human-readable form.
  * Could be APRS or anything random for old fashioned packet beacons.
  *
  * Suppress printed decoding if "-q d" option used.
@@ -1606,7 +1658,7 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 		DW_FEET_TO_METERS(A.g_altitude_ft), A.g_course, DW_MPH_TO_KNOTS(A.g_speed_mph), 
 		A.g_comment);
 	  }
-	}
+	}  // if ax25_is_aprs
 
 
 /* Send to another application if connected. */
@@ -1618,7 +1670,7 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 
 	flen = ax25_pack(pp, fbuf);
 
-	server_send_rec_packet (chan, pp, fbuf, flen);					// AGW net protocol
+	server_send_rec_packet (chan, pp, fbuf, flen, alevel, retries);			// AGW net protocol
 	kissnet_send_rec_packet (chan, KISS_CMD_DATA_FRAME, fbuf, flen, NULL, -1);	// KISS TCP
 	kissserial_send_rec_packet (chan, KISS_CMD_DATA_FRAME, fbuf, flen, NULL, -1);	// KISS serial port
 	kisspt_send_rec_packet (chan, KISS_CMD_DATA_FRAME, fbuf, flen, NULL, -1);	// KISS pseudo terminal
@@ -1629,7 +1681,9 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 	    unsigned char ao_fbuf[AX25_MAX_PACKET_LEN];
 	    int ao_flen = ax25_pack(ao_pp, ao_fbuf);
 
-	    server_send_rec_packet (chan, ao_pp, ao_fbuf, ao_flen);
+	    // Synthetic object derived from an AIS reception — no direct RF signal
+	    // to attribute, so pass a "no measurement" sentinel (rec < 0).
+	    server_send_rec_packet (chan, ao_pp, ao_fbuf, ao_flen, (alevel_t){.rec = -1, .mark = -1, .space = -1}, 0);
 	    kissnet_send_rec_packet (chan, KISS_CMD_DATA_FRAME, ao_fbuf, ao_flen, NULL, -1);
 	    kissserial_send_rec_packet (chan, KISS_CMD_DATA_FRAME, ao_fbuf, ao_flen, NULL, -1);
 	    kisspt_send_rec_packet (chan, KISS_CMD_DATA_FRAME, ao_fbuf, ao_flen, NULL, -1);
@@ -1644,7 +1698,7 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
  */
 
 	if (chan == audio_config.igate_vchannel) {
-	    return;
+	    return 0;
 	}
 
 /* 
@@ -1713,6 +1767,8 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 	  }
 	}
 
+	return 1;
+
 } /* end app_process_rec_packet */
 
 
@@ -1732,8 +1788,13 @@ static BOOL signal_handler_win (int ctrltype)
 #else
 static void signal_handler_linux (int x)
 {
-        text_color_set(DW_COLOR_INFO);
+	text_color_set(DW_COLOR_INFO);
 	dw_printf ("\n *** Interrupted by user. **\n");
+#if (USE_AVAHI_CLIENT|USE_MACOS_DNSSD)
+	if (misc_config.dns_sd_enabled)
+	  dns_sd_term ();
+#endif
+	SLEEP_SEC(1);
 	exit(0);
 }
 #endif
@@ -1770,6 +1831,8 @@ static void usage (void)
 	dw_printf ("    -c fname       Configuration file name.\n");
 	dw_printf ("    -l logdir      Directory name for daily log files.  Use . for current.\n");
 	dw_printf ("    -L logname     Generate single log file with fixed name.\n");
+	dw_printf ("    -o fname       Capture raw received packets to file.\n");
+	dw_printf ("    -O fname       Capture all console output to file.\n");
 	dw_printf ("    -r n           Audio sample rate, per sec.\n");
 	dw_printf ("    -n n           Number of audio channels, 1 or 2.\n");
 	dw_printf ("    -b n           Bits per audio sample, 8 or 16.\n");
@@ -1837,6 +1900,7 @@ static void usage (void)
 	dw_printf ("    -u             Print UTF-8 test string and exit.\n");
 	dw_printf ("    -S             Print symbol tables and exit.\n");
 	dw_printf ("    -T fmt         Time stamp format for sent and received frames.\n");
+	dw_printf ("                   Overrides TIMESTAMP in the configuration file, if also present.\n");
 	dw_printf ("    -e ber         Receive Bit Error Rate (BER), e.g. 1e-5\n");
 	dw_printf ("\n");
 

@@ -2,7 +2,7 @@
 //
 //    This file is part of Dire Wolf, an amateur radio packet TNC.
 //
-//    Copyright (C) 2011, 2013, 2014, 2015, 2016, 2017  John Langner, WB2OSZ
+//    Copyright (C) 2011, 2013, 2014, 2015, 2016, 2017, 2026  John Langner, WB2OSZ
 //
 //    This program is free software: you can redistribute it and/or modify
 //    it under the terms of the GNU General Public License as published by
@@ -77,6 +77,7 @@
 #include "xid.h"
 #include "dlq.h"
 #include "server.h"
+#include "kiss_frame.h"		// for kiss_ackmode_reply()
 
 
 /*
@@ -503,6 +504,8 @@ static flavor_t frame_flavor (packet_t pp)
  *		The rule is that Speech, Morse Code, DTMF, and APRS digipeated frames
  *		are all sent separately.  The rest can be bundled.
  *
+ * Version 1.9:	Option to bundle multiple digipeated APRS frames in one transmission.
+ *
  *--------------------------------------------------------------------*/
 
 #if __WIN32__
@@ -596,12 +599,35 @@ static void * xmit_thread (void *arg)
 	            break;
 
 	          case FLAVOR_APRS_DIGI:
-	            xmit_ax25_frames (chan, prio, pp, 1);	/* 1 means don't bundle */
-					// I don't know if this in some official specification
-					// somewhere, but it is generally agreed that APRS digipeaters
+	            xmit_ax25_frames (chan, prio, pp,
+			save_audio_config_p->achan[chan].adigibundle);	/* Formerly hardcoded 1. */
+
+					// There is very little official word on how an APRS digipeater
+					// is supposed to behave so I captured the tribal knowledge here:
+					// https://github.com/wb2osz/aprsspec/blob/main/APRS-Digipeater-Algorithm.pdf
+					//
+					// It is generally agreed that APRS digipeaters
 					// should send only one frame at a time rather than
 					// bundling multiple frames into a single transmission.
-					// Discussion here:  http://lists.tapr.org/pipermail/aprssig_lists.tapr.org/2021-September/049034.html
+					// Discussion here:
+					// http://lists.tapr.org/pipermail/aprssig_lists.tapr.org/2021-September/049034.html
+					// 
+					// Reconsidering later, I don't buy some of the arguments.
+					// 
+					//     "Bursts of packets can cause issues with some receiving TNCs that have
+					//      limited buffer space."
+					//
+					// It's not the 20th Century anymore where we were using microcontrollers with
+					// 1k or less of RAM.
+					// 
+					//     "Some digipeaters transmit the split second they see an end-of-packet
+					//      indicator under the assumption that the tx is done since the packet is completed."
+					//
+					// That's just plain wrong. They need to wait until the modem data carrier detect
+					// signal drops and the channel is clear.
+					//
+					// In version 1.9, we add an option so the user can experiment with bundling more
+					// in one transmission.
 	            break;
 
 	          case FLAVOR_APRS_NEW:
@@ -742,8 +768,9 @@ static void xmit_ax25_frames (int chan, int prio, packet_t pp, int max_bundle)
 	double time_ptt;	/* Time when PTT is turned on. */
 	double time_now;	/* Current time. */
 
-
 	int nb;
+
+	assert (max_bundle >= 1);
 
 /* 
  * Turn on transmitter.
@@ -830,12 +857,12 @@ static void xmit_ax25_frames (int chan, int prio, packet_t pp, int max_bundle)
 	      case FLAVOR_SPEECH:
 	      case FLAVOR_MORSE:
 	      case FLAVOR_DTMF:
-	      case FLAVOR_APRS_DIGI:
 	      default:
 		done = 1;		// not eligible for bundling.
 	        break;
 
 	      case FLAVOR_APRS_NEW:
+	      case FLAVOR_APRS_DIGI:
 	      case FLAVOR_OTHER:
 
 	        pp = tq_remove (chan, prio);
@@ -1038,9 +1065,15 @@ static int send_one_frame (int c, int p, packet_t pp)
 	  }
 	  else if (ftype == frame_type_S_SREJ) {
 	    // Additional sequence numbers can be in the info part.
-	    // This does not handle the range case, which we don't generate.
 	    for (int j = 0; j < info_len; j++) {
-	      dw_printf (" +%d", (unsigned int)(pinfo[j]) >> 1);
+	      if (j < info_len-1 && (pinfo[j] & 1) && (pinfo[j+1] & 1)) {
+	        // Span with first thru last.
+	        dw_printf (" +%d-%d", (unsigned int)(pinfo[j]) >> 1, (unsigned int)(pinfo[j+1]) >> 1);
+	        j++;
+	      }
+	      else {
+	        dw_printf (" +%d", (unsigned int)(pinfo[j]) >> 1);
+	      }
 	    }
 	    dw_printf ("\n");
 	  }
@@ -1085,8 +1118,19 @@ static int send_one_frame (int c, int p, packet_t pp)
 	nb = layer2_send_frame (c, pp, send_invalid_fcs2, save_audio_config_p);
 
 // Optionally send confirmation to AGW client app if monitoring enabled.
+// Own transmitted frame — no received signal, so pass a sentinel (rec < 0).
 
-	server_send_monitored (c, pp, 1);
+	server_send_monitored (c, pp, 1, (alevel_t){.rec = -1, .mark = -1, .space = -1}, 0);
+
+// Notify client app if frame was sent with ackmode.
+
+	void *kps;
+	int client;
+	void *sendfun;
+	int ackseq = ax25_get_ackmode (pp, &kps, &client, &sendfun);
+	if (ackseq >= 0) {
+	  kiss_ackmode_reply (c, ackseq, kps, client, sendfun);
+	}
 
 	return (nb);
 
@@ -1188,6 +1232,45 @@ int xmit_speak_it (char *script, int c, char *orig_msg)
 	for (p=msg; *p!='\0'; p++) {
 	  if (*p == '"') *p = ' ';
 	}
+
+// There is a potential for Command Injection here.
+
+// On latest dev (and I'm pretty sure on the latest release too),
+// if direwolf is set to digipeat, there's a shell injection vulnerability with
+// SPEECH-addressed packets src/xmit.c's checks if the frame type is FLAVOR_SPEECH,
+// even for packets it's digipeating. Then, src/xmit.c:1228 sets the script to be
+// run snprintf (cmd, sizeof(cmd), "%s %d \"%s\"", script, c, msg), which lets
+// through command substitution using $(...). So, the RCE is triggered just by
+// receiving and trying to digipeat a packet like:
+//
+// KD3APL>SPEECH,WIDE2-1:$(echo PWNED | tee ~/.flag)
+//
+// This also applies to if a packet like this is received and attempted to be
+// transmitted from e.g. a KISS socket, which gives this a networked attack vector too.
+
+// Quick solution: Remove bash metacharacters & | ; $ > < ` \ ! ' " ( ) ~ [ ] { } *
+// ? was not included because that can be useful in text.
+// I don't think it can cause trouble because it should always be inside quotes.
+// Windows BAT files use % for parameter substitution.
+
+	for (p=msg; *p!='\0'; p++) {
+	  if (strchr ("&|;$><`\\!'\"()~[]{}%", *p) != NULL) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf ("Character '%c', in \"%s\" could be dangerous.\n", *p, msg);
+	    *p = ' ';
+	  }
+	}
+
+// Use of "system" is discouraged for this very reason.  The preferred method is to use some
+// form of "exec" which invokes the application directly without a chance of a shell
+// acting on special characters in the command line.
+// https://cmu-sei.github.io/secure-coding-standards/sei-cert-c-coding-standard/rules/environment-env/env33-c
+// I don't think it would help in this situation because we are invoking a script
+// where a shell (command interpreter) would run anyhow.
+
+// Future idea?  Rather than invoking a script,
+// Built in text to speech can be accessed by the Windows Speech API (SAPI).
+// Does Linux have something similar?
 
 #if __WIN32__
 	snprintf (cmd, sizeof(cmd), "%s %d \"%s\" >nul", script, c, msg);

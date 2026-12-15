@@ -4,11 +4,23 @@
 
 ### New Features:
 
+- Support added for XKISS ACKMODE.  This allows an application to receive notification after a packet has been transmitted.
+
+- Multiple IGTXVIA configurations now allowed for IGate stations with multiple radios.
+
+- Add CRC at end of IL2P frames for transmission and check for correctness on receive.  Checking on receive can be disabled by adding "IL2PRXCRC 0" to configuration file.
+
+- Compatibility with hamlib version 5.
+
+- New `TIMESTAMP` config file directive.  Equivalent to the `-T` command line option, for use when Direwolf is launched by a supervisor (e.g. Winlink Express) that can't pass command-line arguments.  See issue #625.
+
 - Improved generation of SREJ frames for more efficient AX.25 v2.2 connected mode.
 
 - Add delay before exit so any error messages can be read before window disappears.
 
 - New SCHANNEL feature to map a channel number to an external serial port TNC.    See [APRS-LoRa-VHF-APRS-Bridge.pdf](https://raw.githubusercontent.com/wb2osz/direwolf-doc/main/APRS-LoRa-VHF-APRS-Bridge.pdf) for explanation and example.
+
+- New KISSPTY configuration item allows multiple pseudo terminals and mapping of desired channel.
 
 - New text background modes.  Windows: 2 for black background.  Others: 5 to leave current background color alone, 6 for black background.
 

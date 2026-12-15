@@ -126,9 +126,9 @@ struct audio_s {
 					/* Future: not used yet. */
 
 
-	char timestamp_format[40];	/* -T option */
+	char timestamp_format[40];	/* -T option, or TIMESTAMP in config file. */
 					/* Precede received & transmitted frames with timestamp. */
-					/* Command line option uses "strftime" format string. */
+					/* Uses "strftime" format string.  -T takes precedence over config file. */
 
 
 
@@ -215,8 +215,15 @@ struct audio_s {
 					// 1 for automatic selection based on frame size.
 
 	    int il2p_max_fec;		// 1 for max FEC length, 0 for automatic based on size.
+					// The minimum FEC option was removed in IL2P version 0.6.
+					// This might be entirely removed in a future release.
+					// In direwolf 1.9 user is warned if not set to 1.
 
 	    int il2p_invert_polarity;	// 1 means invert on transmit.  Receive handles either automatically.
+
+	    int il2p_check_crc;		// 1 = On receive, check new CRC added in IL2P version 0.6.  (default)
+					// 0 = Ignore it and allow incorrected reconstructed frames.
+					// New in direwolf 1.9.
 
 	    enum v26_e { V26_UNSPECIFIED=0, V26_A, V26_B } v26_alternative;
 
@@ -404,6 +411,11 @@ struct audio_s {
 
 	    int fulldup;		/* Full Duplex. */
 
+	    int adigibundle;		/* APRS digipeater max number of packets in one transmission. */
+ 					/* Normally an APRS digipeater will send only one digipeated packet */
+					/* per transmission.  We now have an option to allow a larger number */
+					/* of packets to be bundled in one transmission. Must be >= 1. */
+
 	} achan[MAX_RADIO_CHANS];
 
 #ifdef USE_HAMLIB
@@ -507,7 +519,9 @@ struct audio_s {
 #define DEFAULT_TXDELAY		30	// *10mS = 300mS
 #define DEFAULT_TXTAIL		10	// *10mS = 100mS	
 #define DEFAULT_FULLDUP		0	// false = half duplex
-
+#define DEFAULT_ADIGIBUNDLE	1	// APRS digipeater normally sends only single
+					// packet per transmission even if others
+					// are queued up ready to go.
 /* 
  * Note that we have two versions of these in audio.c and audio_win.c.
  * Use one or the other depending on the platform.

@@ -337,8 +337,75 @@ endif()
 find_package(hamlib)
 if(HAMLIB_FOUND)
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DUSE_HAMLIB")
+
+  # Version 5 uses a significantly different API.
+  # Try to determine version and put it on compile command line.
+
+  # JWL temp debug
+  #message(STATUS, "---------------  hamlib found  ---------------------")
+  #get_cmake_property(_variableNames VARIABLES)
+  #list (SORT _variableNames)
+  #foreach (_variableName ${_variableNames})
+  #  if(_variableName MATCHES "HAMLIB|hamlib")
+  #    message(STATUS "${_variableName}=${${_variableName}}")
+  #  endif()
+  #endforeach()
+  #message(STATUS, "-----------------  hamlib end  ---------------------")
+
+  # find_package() sets many ...HAMLIB... variables, among them:
+  # HAMLIB_VERSION which holds the full x.y.z string
+
+  # I wish it was that simple.
+  #
+  # On Raspberry Pi OS trixie, we have both of these:
+  #    HAMLIB_VERSION=5.0.0~git
+  #    PC_HAMLIB_VERSION=5.0.0~git
+  #
+  # On GitHub build system, we have only this for Linux and MacOS:
+  #    PC_HAMLIB_VERSION=4.7.2
+  #
+  # So, you are probably thinking we could simply use the PC_... variable.
+  # Then, we get to the Windows build and neither is set.
+  # The only version clue is buried in here (single long line):
+  #    HAMLIB_DLLS=D:/a/direwolf/direwolf/build/hamlib/hamlib/bin/libgcc_s_seh-1.dll;
+  #        D:/a/direwolf/direwolf/build/hamlib/hamlib/bin/libhamlib-4.dll;
+  #        D:/a/direwolf/direwolf/build/hamlib/hamlib/bin/libusb-1.0.dll;
+  #        D:/a/direwolf/direwolf/build/hamlib/hamlib/bin/libwinpthread-1.dll
+
+  if(WIN32 OR CYGWIN)
+    #message(STATUS "DEBUG0: Windows case")
+    # Only a single digit major version has been seen so far but
+    # handle a minor version in case it ever happens.
+    if ("${HAMLIB_DLLS}" MATCHES "libhamlib-([0-9.]+)\\.dll")
+      #message(STATUS "DEBUG1: Found version match: ${CMAKE_MATCH_1}")
+      set(HAMLIB_VERSION "${CMAKE_MATCH_1}")
+      #message(STATUS "DEBUG2: version is now: ${HAMLIB_VERSION}")
+      # If no decimal point, append ".x" to keep later major.minor splitting happy.
+      if(HAMLIB_VERSION AND NOT "${HAMLIB_VERSION}" MATCHES "[.]")
+        string (APPEND HAMLIB_VERSION ".x")
+        #message(STATUS "DEBUG3: version is now: ${HAMLIB_VERSION}")
+      endif()
+    else()
+      message(STATUS "Can't determine Windows libhamlib.dll version.")
+    endif()
+  else()
+    if (PC_HAMLIB_VERSION AND NOT DEFINED HAMLIB_VERSION)
+      set(HAMLIB_VERSION "${PC_HAMLIB_VERSION}")
+    endif()
+  endif()
+
+  string(REPLACE "." ";" VLIST ${HAMLIB_VERSION})
+  list(GET VLIST 0 HAMLIB_VERSION_MAJOR)
+  list(GET VLIST 1 HAMLIB_VERSION_MINOR)
+
+  message(STATUS "hamlib version ${HAMLIB_VERSION} major=${HAMLIB_VERSION_MAJOR} minor=${HAMLIB_VERSION_MINOR}")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAMLIB_VERSION=${HAMLIB_VERSION}")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAMLIB_VERSION_MAJOR=${HAMLIB_VERSION_MAJOR}")
+  set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DHAMLIB_VERSION_MINOR=${HAMLIB_VERSION_MINOR}")
+
   if(WIN32 OR CYGWIN)
     set(CPACK_PACKAGE_FILE_NAME "${CPACK_PACKAGE_FILE_NAME}-hamlib")
+    message(STATUS "Windows hamlib package ${CPACK_PACKAGE_FILE_NAME}")
   endif()
 else()
   set(HAMLIB_INCLUDE_DIRS "")
@@ -349,8 +416,12 @@ find_package(gpiod)
 if(GPIOD_FOUND)
   set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -DUSE_GPIOD")
 
-  # Version 2 uses a completely different API.
+  # libgpiod version 2 uses a completely different API.
   # Try to determine version and put it on compile command line.
+  # No version is detected for gpiod so we have another
+  # search here for the libgpiod version.
+  # Is this unnecessarily complicated and confusing?
+  # Could the initial find_package look for libgpiod instead?
 
   # Require pkg-config support
   find_package(PkgConfig REQUIRED)
@@ -361,7 +432,19 @@ if(GPIOD_FOUND)
     message(FATAL_ERROR "libgpiod not found via pkg-config")
   endif()
 
-  # LIBGPIOD_VERSION holds the full x.y.z string
+  # JWL temp debug
+  message(STATUS, "---------------  gpiod found  ---------------------")
+  get_cmake_property(_variableNames VARIABLES)
+  list (SORT _variableNames)
+  foreach (_variableName ${_variableNames})
+    if(_variableName MATCHES "GPIOD|gpiod")
+      message(STATUS "${_variableName}=${${_variableName}}")
+    endif()
+  endforeach()
+  message(STATUS, "-----------------  gpiod end  ---------------------")
+
+  # pkg_check_modules(LIBGPIOD...) sets many ...LIBGPIOD... variables, among them:
+  # LIBGPIOD_VERSION which holds the full x.y.z string
 
   # Now split out major and minor versions into separate integers
   string(REPLACE "." ";" VLIST ${LIBGPIOD_VERSION})

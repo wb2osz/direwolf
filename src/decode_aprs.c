@@ -1,7 +1,7 @@
 //
 //    This file is part of Dire Wolf, an amateur radio packet TNC.
 //
-//    Copyright (C) 2011, 2012, 2013, 2014, 2015, 2017, 2022, 2023, 2024  John Langner, WB2OSZ
+//    Copyright (C) 2011, 2012, 2013, 2014, 2015, 2017, 2022, 2023, 2024, 2026  John Langner, WB2OSZ
 //
 //    This program is free software: you can redistribute it and/or modify
 //    it under the terms of the GNU General Public License as published by
@@ -192,8 +192,10 @@ void decode_aprs (decode_aprs_t *A, packet_t pp, int quiet, char *third_party_sr
 	A->g_course = G_UNKNOWN;
 
 	A->g_power = G_UNKNOWN;
-	A->g_height = G_UNKNOWN;
+	A->g_height_ft = G_UNKNOWN;
 	A->g_gain = G_UNKNOWN;
+	A->g_beacons_per_hour = G_UNKNOWN;
+	A->g_df_strength = G_UNKNOWN;
 
 	A->g_range = G_UNKNOWN;
 	A->g_altitude_ft = G_UNKNOWN;
@@ -515,6 +517,44 @@ void decode_aprs (decode_aprs_t *A, packet_t pp, int quiet, char *third_party_sr
 
 
 /*
+ * Check for latitude or longitude out of range.
+ * This is also a diagnostic tool, so tell people what is wrong.
+ *
+ * Test cases:
+ *
+ *	N0CALL>YPP0V0:`kWD(:I>/		Lat = -90.010000
+ *	N0CALL>YPPPV0:`kWD(:I>/		Lat = 90.010000
+ *	N0CALL>APZ:!/!!!!!!!!>
+ *	N0CALL>APZ:!/{{{{{{{{>		Lat = -90.021737, Lon = 180.043473
+ */
+
+	if (A->g_lat != G_UNKNOWN) {
+	  if (A->g_lat < -90) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Latitude %.6f is out of range.  Changed to -90.\n", A->g_lat);
+	    A->g_lat = -90;
+	  }
+	  if (A->g_lat > 90) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Latitude %.6f is out of range.  Changed to 90.\n", A->g_lat);
+	    A->g_lat = 90;
+	  }
+	}
+
+	if (A->g_lon != G_UNKNOWN) {
+	  if (A->g_lon < -180) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Longitude %.6f is out of range.  Changed to -180.\n", A->g_lon);
+	    A->g_lon = -180;
+	  }
+	  if (A->g_lon > 180) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Longitude %.6f is out of range.  Changed to 180.\n", A->g_lon);
+	    A->g_lon = 180;
+	  }
+	}
+
+/*
  * Priority order for determining the symbol is:
  *	- Information part, where appropriate.  Already done above.
  *	- Destination field starting with GPS, SPC, or SYM.
@@ -623,8 +663,20 @@ void decode_aprs_print (decode_aprs_t *A) {
 	  /* http://eng.usna.navy.mil/~bruninga/aprs/aprs11.html */
 	  /* "The Antenna Gain in the PHG format on page 28 is in dBi." */
 
-	  snprintf (phg, sizeof(phg), ", %d W height(HAAT)=%dft=%.0fm %ddBi %s", A->g_power, A->g_height, DW_FEET_TO_METERS(A->g_height), A->g_gain, A->g_directivity);
+	  snprintf (phg, sizeof(phg), ", %d W height(HAAT)=%dft=%.0fm %ddBi %s", A->g_power, A->g_height_ft, DW_FEET_TO_METERS(A->g_height_ft), A->g_gain, A->g_directivity);
 	  strlcat (stemp, phg, sizeof(stemp));
+
+	  if (A->g_beacons_per_hour != G_UNKNOWN) {
+	    snprintf (phg, sizeof(phg), " %d beacons/hour", A->g_beacons_per_hour);
+	    strlcat (stemp, phg, sizeof(stemp));
+	  }
+	}
+
+	if (A->g_df_strength != G_UNKNOWN) {
+	  char dfs[100];
+
+	  snprintf (dfs, sizeof(dfs), ", DF: %d S-points height(HAAT)=%dft=%.0fm %ddBi %s", A->g_df_strength, A->g_height_ft, DW_FEET_TO_METERS(A->g_height_ft), A->g_gain, A->g_directivity);
+	  strlcat (stemp, dfs, sizeof(stemp));
 	}
 
 	if (A->g_range > 0) {
@@ -1301,8 +1353,7 @@ static void aprs_raw_nmea (decode_aprs_t *A, unsigned char *info, int ilen)
  *
  *
  *
- * TODO:	Destination SSID can contain generic digipeater path.  (?)
- *
+ * FIXME:	Inform user about ambiguity.
  * Bugs:	Doesn't handle ambiguous position.  "space" treated as zero.
  *		Invalid data results in a message but latitude is not set to unknown.
  *
@@ -1543,7 +1594,7 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
  * S 42 37.1200, Invalid Longitude, 0 MPH, course 252
  *
  * This was direct over the air with no opportunity for a digipeater
- * or anything else to corrupt the message.
+ * or anything else to corrupt the packet.
  */
 
 	if (A->g_lon != G_UNKNOWN) 
@@ -1786,8 +1837,7 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
  *		:xxxxxxxxx: ... {mm}aa		Message with new style message number and ack.
  *
  *
- * Reference:	http://www.aprs.org/txt/messages101.txt
- *		http://www.aprs.org/aprs11/replyacks.txt	<-- New (1999) adding ack to outgoing message.
+ * Reference:	https://github.com/wb2osz/aprsspec
  *
  *------------------------------------------------------------------*/
 
@@ -1798,9 +1848,20 @@ static void aprs_message (decode_aprs_t *A, unsigned char *info, int ilen, int q
 	  char dti;			/* : */
 	  char addressee[9];
 	  char colon;			/* : */
-	  char message[256-1-9-1];	/* Officially up to 67 characters for message text. */
-					/* Relaxing seemingly arbitrary restriction here; it doesn't need to fit on a punched card. */
-					/* Wouldn't surprise me if others did not pay attention to the limit. */
+	  char message[256-1-9-1];	/* Officially, the message text may be up to 67 characters long, and */
+					/* may contain any printable ASCII or UTF-8 characters except { which */
+					/* indicates start of Message Identifier. */
+					/* What is the reason for that length restriction?  Chapter 3 stated */
+					/* that the Information part can be up to 256 characters.  The early */
+					/* SMS maximum length was 160 characters. Where did 67 come from? */
+
+					/* In Bob's own words: */
+					/* "What's left on an 80 character line (PC AT) after displaying date/time and callsign." */
+					/*	https://lists.tapr.org/pipermail/aprssig_lists.tapr.org/2016-November/046315.html */
+
+					/* In reality, we sometimes see Message Text longer than 67 so receiving */
+					/* applications should be able to handle that. */
+
 					/* Optional '{' followed by 1-5 alphanumeric characters for message number */
 
 					/* If the first character is '?' it is a Directed Station Query. */
@@ -1978,6 +2039,7 @@ static void aprs_message (decode_aprs_t *A, unsigned char *info, int ilen, int q
 	}
 
 /* ack or rej?  Message number is required for these. */
+// A lot of duplicate code in two cases.
 
 	else if (strncasecmp(p->message,"ack",3) == 0) {
 	  if (strncmp(p->message,"ack",3) != 0) {
@@ -2001,6 +2063,13 @@ static void aprs_message (decode_aprs_t *A, unsigned char *info, int ilen, int q
 	      *p = '\0';
 	  }
  
+	  // Look for invalid case:  ABC>APRS::XYZ      :ack1348{4205
+	  char *r = strchr(A->g_message_number, '{');
+	  if (r != NULL) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf("Additional message identifier %s, at end, is not valid for ack.\n", r);
+	      *r = '\0';
+	  }
 	  if (strlen(A->g_message_number) >= 3 && A->g_message_number[2] == '}') A->g_message_number[2] = '\0';
 	  snprintf (A->g_data_type_desc, sizeof(A->g_data_type_desc), "\"%s\" ACKnowledged message number \"%s\" from \"%s\"", A->g_src, A->g_message_number, addressee);
 	  A->g_message_subtype = message_subtype_ack;
@@ -2027,6 +2096,13 @@ static void aprs_message (decode_aprs_t *A, unsigned char *info, int ilen, int q
 	      *p = '\0';
 	  }
 
+	  // Look for invalid case:  ABC>APRS::XYZ      :rej1348{4205
+	  char *r = strchr(A->g_message_number, '{');
+	  if (r != NULL) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf("Additional message identifier %s, at end, is not valid for rej.\n", r);
+	      *r = '\0';
+	  }
 	  if (strlen(A->g_message_number) >= 3 && A->g_message_number[2] == '}') A->g_message_number[2] = '\0';
 	  snprintf (A->g_data_type_desc, sizeof(A->g_data_type_desc), "\"%s\" REJected message number \"%s\" from \"%s\"", A->g_src, A->g_message_number, addressee);
 	  A->g_message_subtype = message_subtype_ack;
@@ -2045,6 +2121,9 @@ static void aprs_message (decode_aprs_t *A, unsigned char *info, int ilen, int q
 // X>Y:}A>B::WA1XYX-15:Howdy y'all{12}
 // X>Y:}A>B::WA1XYX-15:Howdy y'all{12}34
 // X>Y:}A>B::WA1XYX-15:Howdy y'all{toolong
+//
+// Error: Extra message id at end of ack.
+// MPAD>APRS,qAR,X32DVA::KD4DRA-10:ack1348{4205
 
 	else {
 	  // Normal messaage case.  Look for message number.
@@ -2646,11 +2725,6 @@ static void aprs_general_query (decode_aprs_t *A, char *info, int ilen, int quie
 	*q2 = '\0';
 	strlcpy (A->g_query_type, stemp+1, sizeof(A->g_query_type));
 
-// TODO: remove debug
-
-	text_color_set(DW_COLOR_DEBUG);
-	dw_printf("DEBUG: General Query type = \"%s\"\n", A->g_query_type);
-
 	p = q2 + 1;
 	if (strlen(p) == 0) {
 	  return;
@@ -2723,11 +2797,6 @@ static void aprs_general_query (decode_aprs_t *A, char *info, int ilen, int quie
 	  return;
 	}
 	
-// TODO: remove debug
-
-	text_color_set(DW_COLOR_DEBUG);
-	dw_printf("DEBUG: General Query footprint = %.6f %.6f %.2f\n", lat, lon, radius);
-
 
 } /* end aprs_general_query */
 
@@ -4034,13 +4103,12 @@ time_t get_timestamp (decode_aprs_t *A, char *p)
 	}
 
 	struct tm *ptm;
-
+	struct tm tm_buf;
 	time_t ts;
 
 	ts = time(NULL);
-	// FIXME: use gmtime_r instead.
-	// Besides not being thread safe, gmtime could possibly return null.
-	ptm = gmtime(&ts);
+	ptm = gmtime_r(&ts, &tm_buf);
+	if (ptm == NULL) return ((time_t)0);
 
 	pdhm = (void *)p;
 	phms = (void *)p;
@@ -4167,26 +4235,39 @@ int get_maidenhead (decode_aprs_t *A, char *p)
  *			A->g_course
  *			A->g_speed_mph
  *			A->g_power 
- *			A->g_height 
+ *			A->g_height_ft
  *			A->g_gain 
- *			A->g_directivity 
+ *			A->g_directivity
+ *			A->g_beacons_per_hour
  *			A->g_range
  *
- *		Anything left over will be put in 
- *
- *			A->g_comment			
+ *		Anything left over is the comment.
  *
  * Description:	
  *
- *
+ *	This follows the standard in that "data extensions" must
+ *	immediately follow the symbol.
+ *	TODO? Issue error if PHG is found later in comment.
  *
  *------------------------------------------------------------------*/
 
-const char *dir[9] = { "omni", "NE", "E", "SE", "S", "SW", "W", "NW", "N" };
+const static char *dir[10] = { "Omni", "NE", "East", "SE", "South", "SW", "West", "NW", "North", "?" };
 
 static int data_extension_comment (decode_aprs_t *A, char *pdext)
 {
 	int n;
+
+	// I've seen only 3 numbers after PHG.
+	// 3 letters sort of suggests 3 values to follow.
+
+	if (strlen(pdext) == 6 && strncmp(pdext, "PHG", 3) == 0) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf("At least 4 characters must follow PHG.\n");
+	  strlcpy (A->g_comment, pdext, sizeof(A->g_comment));
+	  return 0;
+	}
+
+	// Data extensions are all 7 characters.  Can't match if less available.
 
 	if (strlen(pdext) < 7) {
 	  strlcpy (A->g_comment, pdext, sizeof(A->g_comment));
@@ -4231,21 +4312,63 @@ static int data_extension_comment (decode_aprs_t *A, char *pdext)
 	  return 1;
 	}
 
-/* check for Station power, height, gain. */
+/* Check for Station power, height, gain, directivity. */
 
 	if (strncmp(pdext, "PHG", 3) == 0)
 	{
-	  A->g_power = (pdext[3] - '0') * (pdext[3] - '0');
-	  A->g_height = (1 << (pdext[4] - '0')) * 10;
-	  A->g_gain = pdext[5] - '0';
-	  if (pdext[6] >= '0' && pdext[6] <= '8') {
-	    strlcpy (A->g_directivity, dir[pdext[6]-'0'], sizeof(A->g_directivity));
+	  // Power.
+	  if ( ! isdigit (pdext[3])) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("First character (%c) after PHG must be a digit.  Treating as '0'.\n", pdext[3]);
+	    pdext[3] = '0';
 	  }
+	  A->g_power = (pdext[3] - '0') * (pdext[3] - '0');
 
-// TODO: look for another 0-9 A-Z followed by a /
-// http://www.aprs.org/aprs12/probes.txt
+	  // Height.
+	  // Some unspecified number of ASCII values beyond 9 are allowed.  Yuck.
+	  // Put in a reasonable limit.
+	  if (pdext[4] < '0' || pdext[4] > '@') {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Second character (%c) after PHG must be in range of '0' - '@'.  Treating as '0'.\n", pdext[4]);
+	    pdext[4] = '0';
+	  }
+	  A->g_height_ft = (1 << (pdext[4] - '0')) * 10;
 
-	  process_comment (A, pdext+7, -1);
+	  // Gain.
+	  if ( ! isdigit (pdext[5])) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Third character (%c) after PHG must be a digit.  Treating as '0'.\n", pdext[5]);
+	    pdext[5] = '0';
+	  }
+	  A->g_gain = pdext[5] - '0';
+
+	  // Directivity.
+	  if (pdext[6] < '0' || pdext[6] > '8') {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Fourth character (%c) after PHG must be in range of '0' - '8'.  Treating as '0'.\n", pdext[6]);
+	    pdext[6] = '0';
+	  }
+	  strlcpy (A->g_directivity, dir[pdext[6]-'0'], sizeof(A->g_directivity));
+
+	  // Version 1.2 adds a new variation with an extra character followed by a mandatory '/' character.
+	  // This extra character signifies the number of beacons per hour.  For numbers above 9, 'A' represents
+	  // 10, and so on.  This is inconsistent with height where ':' is the next value after 9.  No one ever
+	  // said that APRS was consistent.  This allows a listening station to measure reliability, of hearing
+	  // a given station, by counting the number of beacons heard directly, i.e. not through digipeaters.
+	  // This new form violates the rule that Data Extensions are always 7 characters.
+
+	  if (strlen(pdext) >= 9 && (isdigit(pdext[7]) || isupper(pdext[7])) && pdext[8] == '/') {
+	    if (isdigit(pdext[7])) {
+	      A->g_beacons_per_hour = pdext[7] - '0';
+	    }
+	    else {
+	      A->g_beacons_per_hour = pdext[7] - 'A' + 10;
+	    }
+	    process_comment (A, pdext+9, -1);
+	  }
+	  else {
+	    process_comment (A, pdext+7, -1);
+	  }
 	  return 1;
 	}
 
@@ -4261,17 +4384,43 @@ static int data_extension_comment (decode_aprs_t *A, char *pdext)
 	  return 1;
 	}
 
-/* DF signal strength,  */
+/* DF signal strength.  */
+/* Much like PHG but power is replaced by S-points. */
+/* Only digits are allowed. */
 
 	if (strncmp(pdext, "DFS", 3) == 0)
 	{
-	  //A->g_strength = pdext[3] - '0';
-	  A->g_height = (1 << (pdext[4] - '0')) * 10;
-	  A->g_gain = pdext[5] - '0';
-	  if (pdext[6] >= '0' && pdext[6] <= '8') {
-	    strlcpy (A->g_directivity, dir[pdext[6]-'0'], sizeof(A->g_directivity));
+	  // Strength.
+	  if ( ! isdigit (pdext[3])) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("First character (%c) after DFS must be a digit.  Treating as '0'.\n", pdext[3]);
+	    pdext[3] = '0';
 	  }
+	  A->g_df_strength = pdext[3] - '0';
 
+	  // Height.
+	  if ( ! isdigit (pdext[4])) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Second character (%c) after DFS must be a digit.  Treating as '0'.\n", pdext[4]);
+	    pdext[4] = '0';
+	  }
+	  A->g_height_ft = (1 << (pdext[4] - '0')) * 10;
+
+	  // Gain.
+	  if ( ! isdigit (pdext[5])) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Third character (%c) after DFS must be a digit.  Treating as '0'.\n", pdext[5]);
+	    pdext[5] = '0';
+	  }
+	  A->g_gain = pdext[5] - '0';
+
+	  // Directivity.
+	  if (pdext[6] < '0' || pdext[6] > '8') {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Fourth character (%c) after DFS must be in range of '0' - '8'.  Treating as '0'.\n", pdext[6]);
+	    pdext[6] = '0';
+	  }
+	  strlcpy (A->g_directivity, dir[pdext[6]-'0'], sizeof(A->g_directivity));
 	  process_comment (A, pdext+7, -1);
 	  return 1;
 	}
@@ -4365,10 +4514,10 @@ static void substr_se (char *dest, const char *src, int start, int endp1)
  *
  * What can appear in a comment?
  *
- *		Chapter 5 of the APRS spec ( http://www.aprs.org/doc/APRS101.PDF ) says:
+ *		Chapter 5 of the APRS spec ( https://github.com/wb2osz/aprsspec ) says:
  *
- *			"The comment may contain any printable ASCII characters (except | and ~,
- *			which are reserved for TNC channel switching)."
+ *			"The freeform text part of the comment may contain any
+ *			 printable ASCII and UTF-8 character."
  *
  *		"Printable" would exclude character values less than space (00100000), e.g.
  *		tab, carriage return, line feed, nul.  Sometimes we see carriage return
@@ -4379,8 +4528,7 @@ static void substr_se (char *dest, const char *src, int start, int endp1)
  *		which is not part of the APRS spec, uses the | character in the comment to delimit encoded
  *		telemetry data.   This would be in violation of the original spec.
  *
- *		The APRS Spec Addendum 1.2 Proposals ( http://www.aprs.org/aprs12/datum.txt)
- *		adds use of UTF-8 (https://en.wikipedia.org/wiki/UTF-8 )for the free form text in
+ *		UTF-8 (https://en.wikipedia.org/wiki/UTF-8 ) is allowed for the free form text in
  *		messages and comments. It can't be used in the fixed width fields.
  *
  *		Non-ASCII characters are represented by multi-byte sequences.  All bytes in these
@@ -4539,7 +4687,7 @@ static void process_comment (decode_aprs_t *A, char *pstart, int clen)
 	    dw_printf("%s:%d: %s\n", __FILE__, __LINE__, emsg);
 	  }
 
-	  e = regcomp (&bad_tone_re, "(^|[^0-9.])([6789][0-9]\\.[0-9]|[12][0-9][0-9]\\.[0-9]|67|77|100|123)($|[^0-9.])", REG_EXTENDED);
+	  e = regcomp (&bad_tone_re, "(^|[^0-9.])([6789][0-9]\\.[0-9]|[12][0-9][0-9]\\.[0-9]|67|77|100|123)($|[^0-9.%])", REG_EXTENDED);
 	  if (e) {
 	    regerror (e, &bad_tone_re, emsg, sizeof(emsg));
 	    dw_printf("%s:%d: %s\n", __FILE__, __LINE__, emsg);
@@ -4938,9 +5086,7 @@ static void process_comment (decode_aprs_t *A, char *pstart, int clen)
 	  }
 	}
 
-// TODO: Don't complain if followed by %.  e.g. Battery voltage 100%.
-
-	if (A->g_tone == G_UNKNOWN && regexec (&bad_tone_re, A->g_comment, MAXMATCH, match, 0) == 0) 
+	if (A->g_tone == G_UNKNOWN && regexec (&bad_tone_re, A->g_comment, MAXMATCH, match, 0) == 0)
 	{
 	  char bad1[30];	/* original 99.9 or 999.9 format or one of 67 77 100 123 */
 	  char bad2[30];	/* 99.9 or 999.9 format.  ".0" appended for special cases. */

@@ -791,6 +791,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 
 	  p_audio_config->achan[channel].layer2_xmit = LAYER2_AX25;
 	  p_audio_config->achan[channel].il2p_max_fec = 1;
+	  p_audio_config->achan[channel].il2p_check_crc = 1;
 	  p_audio_config->achan[channel].il2p_invert_polarity = 0;
 
 	  p_audio_config->achan[channel].fix_bits = DEFAULT_FIX_BITS;
@@ -820,6 +821,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	  p_audio_config->achan[channel].txdelay = DEFAULT_TXDELAY;				
 	  p_audio_config->achan[channel].txtail = DEFAULT_TXTAIL;				
 	  p_audio_config->achan[channel].fulldup = DEFAULT_FULLDUP;
+	  p_audio_config->achan[channel].adigibundle = DEFAULT_ADIGIBUNDLE;
 	}
 
 	p_audio_config->fx25_auto_enable = AX25_N2_RETRY_DEFAULT / 2;
@@ -900,7 +902,6 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 
 	memset (p_igate_config, 0, sizeof(struct igate_config_s));
 	p_igate_config->t2_server_port = DEFAULT_IGATE_PORT;
-	p_igate_config->tx_chan = -1;			/* IS->RF not enabled */
 	p_igate_config->tx_limit_1 = IGATE_TX_LIMIT_1_DEFAULT;
 	p_igate_config->tx_limit_5 = IGATE_TX_LIMIT_5_DEFAULT;
 	p_igate_config->igmsp = 1;
@@ -1046,6 +1047,8 @@ void config_init (char *fname, struct audio_s *p_audio_config,
  *
  *			ADEVICEn   = n				-- Copy from different already defined channel.
  */
+
+// FIXME: intercept /dev/zero or "null" audio input device so it doesn't eat 100% CPU processing unlimited zeros.
 
 	  /* Note that ALSA name can contain comma such as hw:1,0 */
 
@@ -1248,9 +1251,6 @@ void config_init (char *fname, struct audio_s *p_audio_config,
  * CHANNEL n		- Set channel for channel-specific commands.  Only for modem/radio channels.
  */
 
-// TODO: allow full range so mycall can be set for network channels.
-// Watch out for achan[] out of bounds.
-
 	  else if (strcasecmp(t, "CHANNEL") == 0) {
 	    int n;
 	    t = split(NULL,0);
@@ -1310,6 +1310,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	        // This is redundant but saves the time of searching through all
 	        // the channels for each packet.
 	        p_audio_config->igate_vchannel = ichan;
+	        channel = ichan;
 	      }
 	      else {
 	        text_color_set(DW_COLOR_ERROR);
@@ -1335,8 +1336,6 @@ void config_init (char *fname, struct audio_s *p_audio_config,
  *
  *	Future: Might allow selection of channel on the network TNC.
  *	For now, ignore incoming and set to 0 for outgoing.
- *
- * FIXME: Can't set mycall for nchannel.
  */
 
 	  else if (strcasecmp(t, "NCHANNEL") == 0) {
@@ -1378,6 +1377,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	      continue;
 	    }
 	    p_audio_config->nettnc_port[nchan] = atoi(t);
+	    channel = nchan;
 	  }
 
 /*
@@ -1393,8 +1393,6 @@ void config_init (char *fname, struct audio_s *p_audio_config,
  *
  *	Future: Might allow selection of channel on the serial TNC.
  *	For now, ignore incoming and set to 0 for outgoing.
- *
- * FIXME: Can't set mycall for schannel.
  */
 
 	  else if (strcasecmp(t, "SCHANNEL") == 0) {
@@ -1442,6 +1440,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	    else {
 	      p_audio_config->sertnc_baud[nchan] = 9600;
 	    }
+	    channel = nchan;
 	  }
 
 /*
@@ -2125,7 +2124,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	          continue;
 	        }
 	        int n = atoi(t);
-		if (n < 1 || n > 9999) {
+		if (n < 1 || n > 99999) {
 	          text_color_set(DW_COLOR_ERROR);
 	          dw_printf ("Config file line %d: Unreasonable model number %d for hamlib.\n", line, n);
 	          continue;
@@ -2622,6 +2621,36 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	  }
 
 /*
+ * ADIGIBUNDLE n		- APRS digipeater max number of packets in one transmission.
+ *
+ * Normally an APRS digipeater will send only one digipeated packet per transmission.
+ * We now have an option to allow a larger number of packets to be bundled in one transmission.
+ * This is a per-channel (transmit channel), not global, configuration option.
+ * 0 may be using to mean unlimited.
+ */
+
+	  else if (strcasecmp(t, "ADIGIBUNDLE") == 0) {
+	    if (channel < 0 || channel >= MAX_RADIO_CHANS) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Line %d: ADIGIBUNDLE can only be used with radio channel 0 - %d.\n", line, MAX_RADIO_CHANS-1);
+	      continue;
+	    }
+	    t = split(NULL,0);
+	    if (t == NULL) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Line %d: Missing count for ADIGIBUNDLE command.\n", line);
+	      continue;
+	    }
+	    int n = atoi(t);
+	    // 0 may be usied to mean unlimited.
+	    // Quietly change to large number so later logic does not have to check for it.
+	    if (n < 1 || n > 256) {
+	      n = 256;
+	    }
+	    p_audio_config->achan[channel].adigibundle = n;
+	  }
+
+/*
  * SPEECH  script 
  *
  * Specify script for text-to-speech function.		
@@ -2699,6 +2728,11 @@ void config_init (char *fname, struct audio_s *p_audio_config,
  *				0 to disable feature.
  *				Current a global setting.  Could be per channel someday.
  */
+// Other Ideas:
+// Auto enable after a couple SABMe go unanswered.
+// Enable for connected session if any FX.25 from other system.
+// Maybe keep track of stations that send FX.25 and enable
+// when sending to any of them.
 
 	  else if (strcasecmp(t, "FX25AUTO") == 0) {
 	    if (channel < 0 || channel >= MAX_RADIO_CHANS) {
@@ -2731,7 +2765,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
  *					(command line -I for first channel)
  *				"-" means inverted polarity. Do not use for 1200 bps.
  *					(command line -i for first channel)
- *				"0" means weak FEC.  Not recommended.
+ *				"0" means weak FEC.  Not recommended. Removed in IL2P spec version 0.6.
  *				"1" means stronger FEC.  "Max FEC."  Default if not specified.
  */
 
@@ -2756,6 +2790,9 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	            p_audio_config->achan[channel].il2p_invert_polarity = 1;
 	            break;
 	          case '0':
+	            text_color_set(DW_COLOR_ERROR);
+	            dw_printf ("Line %d: IL2P Baseline (weak) FEC has been removed in spec version 0.6.\n", line);
+	            dw_printf ("Line %d: Newer implementations might not be able to receive this format.\n", line);
 	            p_audio_config->achan[channel].il2p_max_fec = 0;
 	            break;
 	          case '1':
@@ -2769,6 +2806,39 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	        }
 	      }
 	    }
+	  }
+
+
+/*
+ * IL2PRXCRC  n		- IL2P Receive Check CRC.
+ *				The IL2P specification 0.6 added a new Hamming
+ *				encoded CRC to the end of the transmission.
+ *			1 = Verify the CRC and discard frame if incorrect.
+ *			0 = Ignore the CRC for receiving from older implementations.
+ */
+
+	  else if (strcasecmp(t, "IL2PRXCRC") == 0) {
+
+	    if (channel < 0 || channel >= MAX_RADIO_CHANS) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Line %d: IL2PRXCRC can only be used with radio channel 0 - %d.\n", line, MAX_RADIO_CHANS-1);
+	      continue;
+	    }
+
+	    t = split(NULL,0);
+	    if (t == NULL) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Line %d: Missing number for IL2PRXCRC command.\n", line);
+	      continue;
+	    }
+	    int n = atoi(t);
+            if (n == 0 || n == 1) {
+	      p_audio_config->achan[channel].il2p_check_crc = n;
+	    }
+	    else {
+	      text_color_set(DW_COLOR_ERROR);
+              dw_printf ("Line %d: IL2PRXCRC value must be 0 or 1.\n", line);
+   	    }
 	  }
 
 
@@ -4789,7 +4859,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 // because they might want different paths.
 
 	  else if (strcasecmp(t, "IGTXVIA") == 0) {
-	    int n;
+	    int ch;
 
 	    t = split(NULL,0);
 	    if (t == NULL) {
@@ -4798,42 +4868,28 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	      continue;
 	    }
 
-	    n = atoi(t);
-	    if (n < 0 || n > MAX_TOTAL_CHANS-1) {
+	    ch = atoi(t);
+	    if (ch < 0 || ch > MAX_TOTAL_CHANS-1) {
 	      text_color_set(DW_COLOR_ERROR);
 	      dw_printf ("Config file: Transmit channel must be in range of 0 to %d on line %d.\n", 
 							MAX_TOTAL_CHANS-1, line);
 	      continue;
 	    }
-	    p_igate_config->tx_chan = n;
+	    p_igate_config->igtx_enable[ch] = 1;
 
 	    t = split(NULL,0);
 	    if (t != NULL) {
 
-#if 1	// proper checking
-
-	      n = check_via_path(t);
+	      int n = check_via_path(t);
 	      if (n >= 0) {
-	        p_igate_config->max_digi_hops = n;
-	        p_igate_config->tx_via[0] = ',';
-	        strlcpy (p_igate_config->tx_via + 1, t, sizeof(p_igate_config->tx_via)-1);
+	        p_igate_config->igtx_max_digi_hops[ch] = n;
+	        p_igate_config->igtx_via[ch][0] = ',';
+	        strlcpy (p_igate_config->igtx_via[ch] + 1, t, sizeof(p_igate_config->igtx_via[ch])-1);
 	      }
 	      else {
 	        text_color_set(DW_COLOR_ERROR);
 	        dw_printf ("Config file, line %d: invalid via path.\n", line);
 	      }
-
-#else	// previously
-
-	      char *p;
-	      p_igate_config->tx_via[0] = ',';
-	      strlcpy (p_igate_config->tx_via + 1, t, sizeof(p_igate_config->tx_via)-1);
-	      for (p = p_igate_config->tx_via; *p != '\0'; p++) {
-	        if (islower(*p)) {
-		  *p = toupper(*p);	/* silently force upper case. */
-	        }
-	      }
-#endif
 	    }
 	  }
 
@@ -4852,7 +4908,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 
 	    if (p_igate_config->t2_filter != NULL) {
 	      text_color_set(DW_COLOR_ERROR);
-	      dw_printf ("Line %d: Warning - Earlier IGFILTER value will be replaced by this one.\n", line);
+	      dw_printf ("Line %d: Warning - IGFILTER already configured (%s), this one (%s) will be ignored.\n", line, p_igate_config->t2_filter, t);
 	      continue;
 	    }
 
@@ -5479,6 +5535,27 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	  }
 
 /*
+ * TIMESTAMP	fmt	- Time stamp format for sent and received frames.
+ *			  Same as the -T command line option, which takes precedence
+ *			  if also specified.  Uses "strftime" format string, e.g. "%H:%M:%S ".
+ */
+	  else if (strcasecmp(t, "TIMESTAMP") == 0) {
+	    t = split(NULL,1);
+	    if (t == NULL) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Config file: Missing time stamp format for TIMESTAMP on line %d.\n", line);
+	      continue;
+	    }
+	    else {
+	      if (strlen(t) >= sizeof(p_audio_config->timestamp_format)) {
+	        text_color_set(DW_COLOR_ERROR);
+	        dw_printf ("Config file: TIMESTAMP format on line %d is too long and will be truncated.\n", line);
+	      }
+	      strlcpy (p_audio_config->timestamp_format, t, sizeof(p_audio_config->timestamp_format));
+	    }
+	  }
+
+/*
  * BEACON channel delay every message
  *
  * Original handcrafted style.  Removed in version 1.0.
@@ -5541,6 +5618,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	    else {
 	      text_color_set(DW_COLOR_ERROR);
 	      dw_printf ("Config file: Maximum number of beacons exceeded on line %d.\n", line);
+	      dw_printf ("Increase MAX_BEACONS value in config.h and rebuild.\n");
 	      continue;
 	    }
 	  }
@@ -5947,16 +6025,18 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	      dw_printf ("Config file: MYCALL must be set for receive channel %d before Rx IGate is allowed.\n", i);
 	      strlcpy (p_igate_config->t2_login, "", sizeof(p_igate_config->t2_login));
 	    }
-	    // Currently we can have only one transmit channel.
-	    // This might be generalized someday to allow more.
-	    if (p_igate_config->tx_chan >= 0 && 
-			( strcmp(p_audio_config->mycall[p_igate_config->tx_chan], "") == 0 ||
-		          strcmp(p_audio_config->mycall[p_igate_config->tx_chan], "NOCALL") == 0 ||
-			  strcmp(p_audio_config->mycall[p_igate_config->tx_chan], "N0CALL") == 0)) {
 
-	      text_color_set(DW_COLOR_ERROR);
-	      dw_printf ("Config file: MYCALL must be set for transmit channel %d before Tx IGate is allowed.\n", i);
-	      p_igate_config->tx_chan = -1;
+	    // In release 1.9 we can have multiple IGate IS>RF channels.
+
+	    for (int tx_chan = 0; tx_chan < MAX_TOTAL_CHANS; tx_chan++) {
+	      if ((p_igate_config->igtx_enable[tx_chan]) &&
+			( strcmp(p_audio_config->mycall[tx_chan], "") == 0 ||
+		          strcmp(p_audio_config->mycall[tx_chan], "NOCALL") == 0 ||
+			  strcmp(p_audio_config->mycall[tx_chan], "N0CALL") == 0)) {
+	        text_color_set(DW_COLOR_ERROR);
+	        dw_printf ("Config file: MYCALL must be set for transmit channel %d before Tx IGate is allowed.\n", tx_chan);
+	        p_igate_config->igtx_enable[tx_chan] = 0;	// Disable channel for IS>RF.
+	      }
 	    }
 	  }
 	}
@@ -5964,7 +6044,6 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 // Apply default IS>RF IGate filter if none specified.  New in 1.4.
 // This will handle eventual case of multiple transmit channels.
 
-	if (strlen(p_igate_config->t2_login) > 0) {
 	  for (j=0; j<MAX_TOTAL_CHANS; j++) {
 	    if (p_audio_config->chan_medium[j] == MEDIUM_RADIO ||
 	        p_audio_config->chan_medium[j] == MEDIUM_NETTNC ||
@@ -5974,7 +6053,6 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	      }
 	    }
 	  }
-	}
 
 // Terrible hack.  But what can we do?
 
@@ -6101,7 +6179,8 @@ static int beacon_options(char *cmd, struct beacon_s *b, int line, struct audio_
 	       b->sendto_type = SENDTO_IGATE;
 	       b->sendto_chan = 0;
 	    }
-	    else if (value[0] == 'r' || value[0] == 'R') {
+	    else if ((value[0] == 'r' || value[0] == 'R') && isdigit(value[1])) {
+	       // Simulate reception from a channel.
 	       int n = atoi(value+1);
 	       if (( n < 0 || n >= MAX_TOTAL_CHANS || p_audio_config->chan_medium[n] == MEDIUM_NONE)
 			&& p_audio_config->chan_medium[n] != MEDIUM_IGATE) {
@@ -6111,6 +6190,11 @@ static int beacon_options(char *cmd, struct beacon_s *b, int line, struct audio_
 	       }
 	       b->sendto_type = SENDTO_RECV;
 	       b->sendto_chan = n;
+	    }
+	    else if (toupper(value[0]) == 'R' && toupper(value[1]) == 'I') {
+	       // Simulate reception from IGate.
+	       b->sendto_type = SENDTO_RECV_IGATE;
+	       b->sendto_chan = 0;	// not used.
 	    }
 	    else if (value[0] == 't' || value[0] == 'T' || value[0] == 'x' || value[0] == 'X') {
 	      int n = atoi(value+1);
@@ -6159,9 +6243,6 @@ static int beacon_options(char *cmd, struct beacon_s *b, int line, struct audio_
 	    }
 	  }
 	  else if (strcasecmp(keyword, "VIA") == 0) {
-
-#if 1	// proper checking
-
 	    if (check_via_path(value) >= 0) {
 	      b->via = strdup(value);
 	    }
@@ -6169,17 +6250,6 @@ static int beacon_options(char *cmd, struct beacon_s *b, int line, struct audio_
 	      text_color_set(DW_COLOR_ERROR);
 	      dw_printf ("Config file, line %d: invalid via path.\n", line);
 	    }
-
-
-#else	// previously
-
-	    b->via = strdup(value);
-	    for (p = b->via; *p != '\0'; p++) {
-	      if (islower(*p)) {
-	        *p = toupper(*p);	/* silently force upper case. */
-	      }
-	    }
-#endif
 	  }
 	  else if (strcasecmp(keyword, "INFO") == 0) {
 	    b->custom_info = strdup(value);

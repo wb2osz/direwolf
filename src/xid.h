@@ -15,6 +15,8 @@ struct xid_param_s {
 
 	enum srej_e { srej_none=0, srej_single=1, srej_multi=2, srej_not_specified=3 } srej;
 
+	int segmenter;
+
 	enum ax25_modulo_e modulo;
 
 	int i_field_length_tx;	/* In bytes.  XID has it in bits. */
