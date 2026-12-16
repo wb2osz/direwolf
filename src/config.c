@@ -144,6 +144,9 @@ static const struct units_s {
 #define NUM_UNITS ((int)((sizeof(units) / sizeof(struct units_s))))
 
 static int beacon_options(char *cmd, struct beacon_s *b, int line, struct audio_s *p_audio_config);
+static void radio_mode_adjust (struct audio_s *p_audio_config, struct digi_config_s *p_digi_config,
+			struct cdigi_config_s *p_cdigi_config, struct igate_config_s *p_igate_config,
+			struct misc_config_s *p_misc_config);
 
 /* Do we have a string of all digits? */
 
@@ -721,7 +724,130 @@ static void rtfm()
 	dw_printf ("    general APRS info:    https://how.aprs.works\n");
 }
 
-void config_init (char *fname, struct audio_s *p_audio_config, 
+/*------------------------------------------------------------------
+ *
+ * Name:        radio_mode_adjust
+ *
+ * Purpose:     Apply the RADIOMODE setting after the whole configuration
+ *		file has been read.
+ *
+ * Description:	RADIO_MODE_NONE - No audio device is opened and no internal
+ *		modem runs.  All radio channels become invalid.  Anything that
+ *		would transmit on such a channel (beacons, digipeater, IGate
+ *		IS>RF) is disabled with a warning so we don't later get an
+ *		error for each attempted transmission.
+ *		Virtual channels (ICHANNEL, NCHANNEL) are not affected.
+ *
+ *		RADIO_MODE_TXONLY - Radio channels remain.  Warn about
+ *		functions that depend on receiving.
+ *
+ *----------------------------------------------------------------*/
+
+static void radio_mode_adjust (struct audio_s *p_audio_config, struct digi_config_s *p_digi_config,
+			struct cdigi_config_s *p_cdigi_config, struct igate_config_s *p_igate_config,
+			struct misc_config_s *p_misc_config)
+{
+	int a, i, j, k;
+
+	switch (p_audio_config->radio_mode) {
+
+	  case RADIO_MODE_NORMAL:
+	  default:
+	    break;
+
+	  case RADIO_MODE_NONE:
+
+	    text_color_set(DW_COLOR_INFO);
+	    dw_printf ("RADIOMODE NONE: Audio devices and internal modems will not be used.\n");
+
+	    for (a = 0; a < MAX_ADEVS; a++) {
+	      p_audio_config->adev[a].defined = 0;
+	    }
+
+	    for (i = 0; i < MAX_RADIO_CHANS; i++) {
+	      if (p_audio_config->chan_medium[i] == MEDIUM_RADIO) {
+	        p_audio_config->chan_medium[i] = MEDIUM_NONE;
+	      }
+	    }
+
+	    /* Beacons which would go to a (now nonexistent) radio channel. */
+
+	    k = 0;
+	    for (j = 0; j < p_misc_config->num_beacons; j++) {
+	      struct beacon_s *b = &(p_misc_config->beacon[j]);
+
+	      if (b->sendto_type != SENDTO_IGATE &&
+		  (b->sendto_chan < 0 || b->sendto_chan >= MAX_TOTAL_CHANS ||
+		   p_audio_config->chan_medium[b->sendto_chan] == MEDIUM_NONE)) {
+	        text_color_set(DW_COLOR_ERROR);
+	        dw_printf ("Config file, line %d: Beacon to radio channel %d disabled because RADIOMODE is NONE.\n", b->lineno, b->sendto_chan);
+	        dw_printf ("Use SENDTO=IG to send it directly to the IGate server instead.\n");
+	        continue;
+	      }
+	      if (k != j) {
+	        p_misc_config->beacon[k] = *b;
+	      }
+	      k++;
+	    }
+	    p_misc_config->num_beacons = k;
+
+	    /* Digipeating to or from a radio channel. */
+
+	    for (i = 0; i < MAX_TOTAL_CHANS; i++) {
+	      for (j = 0; j < MAX_TOTAL_CHANS; j++) {
+	        if (p_digi_config->enabled[i][j] &&
+		    (p_audio_config->chan_medium[i] == MEDIUM_NONE || p_audio_config->chan_medium[j] == MEDIUM_NONE)) {
+	          text_color_set(DW_COLOR_ERROR);
+	          dw_printf ("Config file: APRS digipeating from channel %d to %d disabled because RADIOMODE is NONE.\n", i, j);
+	          p_digi_config->enabled[i][j] = 0;
+	        }
+	        if (i < MAX_RADIO_CHANS && j < MAX_RADIO_CHANS && p_cdigi_config->enabled[i][j] &&
+		    (p_audio_config->chan_medium[i] == MEDIUM_NONE || p_audio_config->chan_medium[j] == MEDIUM_NONE)) {
+	          text_color_set(DW_COLOR_ERROR);
+	          dw_printf ("Config file: Connected digipeating from channel %d to %d disabled because RADIOMODE is NONE.\n", i, j);
+	          p_cdigi_config->enabled[i][j] = 0;
+	        }
+	      }
+	    }
+
+	    /* IGate IS>RF transmission. */
+
+	    for (i = 0; i < MAX_TOTAL_CHANS; i++) {
+	      if (p_igate_config->igtx_enable[i] && p_audio_config->chan_medium[i] == MEDIUM_NONE) {
+	        text_color_set(DW_COLOR_ERROR);
+	        dw_printf ("Config file: IGate transmission to radio channel %d (IGTXVIA) disabled because RADIOMODE is NONE.\n", i);
+	        p_igate_config->igtx_enable[i] = 0;
+	      }
+	    }
+	    break;
+
+	  case RADIO_MODE_TXONLY:
+
+	    text_color_set(DW_COLOR_INFO);
+	    if (p_audio_config->txonly_listen_ms > 0) {
+	      dw_printf ("RADIOMODE TXONLY: Receiver will be turned on for %d ms before each transmission.\n", p_audio_config->txonly_listen_ms);
+	    }
+	    else {
+	      dw_printf ("RADIOMODE TXONLY: Receiver is off.  There is no check for a busy channel before transmitting.\n");
+	    }
+
+	    for (i = 0; i < MAX_RADIO_CHANS; i++) {
+	      for (j = 0; j < MAX_TOTAL_CHANS; j++) {
+	        if (p_audio_config->chan_medium[i] == MEDIUM_RADIO &&
+		    (p_digi_config->enabled[i][j] || (j < MAX_RADIO_CHANS && p_cdigi_config->enabled[i][j]))) {
+	          text_color_set(DW_COLOR_ERROR);
+	          dw_printf ("Config file: Digipeating from radio channel %d won't work well with RADIOMODE TXONLY because the receiver is normally off.\n", i);
+	        }
+	      }
+	    }
+	    break;
+	}
+
+} /* end radio_mode_adjust */
+
+
+
+void config_init (char *fname, struct audio_s *p_audio_config,
 			struct digi_config_s *p_digi_config,
 			struct cdigi_config_s *p_cdigi_config,
 			struct tt_config_s *p_tt_config,
@@ -1241,6 +1367,57 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	      text_color_set(DW_COLOR_ERROR);
               dw_printf ("Line %d: Number of audio channels must be 1 or 2.\n", line);
    	    }
+	  }
+
+/*
+ * RADIOMODE		- How the radio(s) (audio devices and internal modems) are used.
+ *
+ *		RADIOMODE  NORMAL		- Default.  Audio input always open, demodulators always running.
+ *		RADIOMODE  NONE			- Don't use any audio device or modem.
+ *						  Only virtual channels (ICHANNEL, NCHANNEL) are available,
+ *						  e.g. beacons sent directly to APRS-IS with SENDTO=IG.
+ *		RADIOMODE  TXONLY  [ listen ]	- Use audio output for transmitting only.
+ *						  The receiver is normally off.  If "listen" is specified
+ *						  (milliseconds), the receiver is turned on for that long
+ *						  before each transmission to check that the channel is clear.
+ *
+ *		This applies to all audio devices / radio channels.
+ */
+
+	  else if (strcasecmp(t, "RADIOMODE") == 0) {
+	    t = split(NULL,0);
+	    if (t == NULL) {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Line %d: Missing value for RADIOMODE command.  Use NORMAL, NONE, or TXONLY.\n", line);
+	      continue;
+	    }
+	    if (strcasecmp(t, "NORMAL") == 0) {
+	      p_audio_config->radio_mode = RADIO_MODE_NORMAL;
+	      p_audio_config->txonly_listen_ms = 0;
+	    }
+	    else if (strcasecmp(t, "NONE") == 0) {
+	      p_audio_config->radio_mode = RADIO_MODE_NONE;
+	      p_audio_config->txonly_listen_ms = 0;
+	    }
+	    else if (strcasecmp(t, "TXONLY") == 0) {
+	      p_audio_config->radio_mode = RADIO_MODE_TXONLY;
+	      p_audio_config->txonly_listen_ms = 0;
+	      t = split(NULL,0);
+	      if (t != NULL) {
+	        int n = atoi(t);
+	        if (n >= 0 && n <= 30000) {
+	          p_audio_config->txonly_listen_ms = n;
+	        }
+	        else {
+	          text_color_set(DW_COLOR_ERROR);
+	          dw_printf ("Line %d: RADIOMODE TXONLY listen time must be in range of 0 to 30000 milliseconds.  Not listening before transmit.\n", line);
+	        }
+	      }
+	    }
+	    else {
+	      text_color_set(DW_COLOR_ERROR);
+	      dw_printf ("Line %d: Invalid value '%s' for RADIOMODE command.  Use NORMAL, NONE, or TXONLY.\n", line, t);
+	    }
 	  }
 
 /*
@@ -5929,6 +6106,12 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	}
 
 	fclose (fp);
+
+/*
+ * RADIOMODE adjustments.  Done after the whole file is read
+ * so the RADIOMODE command can appear anywhere.
+ */
+	radio_mode_adjust (p_audio_config, p_digi_config, p_cdigi_config, p_igate_config, p_misc_config);
 
 /*
  * A little error checking for option interactions.

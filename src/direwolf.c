@@ -847,7 +847,7 @@ int main (int argc, char *argv[])
 
 	if (n_opt != 0) {
 	  audio_config.adev[0].num_channels = n_opt;
-	  if (n_opt == 2) {
+	  if (n_opt == 2 && audio_config.radio_mode != RADIO_MODE_NONE) {
 	    audio_config.chan_medium[1] = MEDIUM_RADIO;
 	  }
 	}

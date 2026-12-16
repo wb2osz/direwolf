@@ -164,9 +164,20 @@ void beacon_init (struct audio_s *pmodem, struct misc_config_s *pconfig, struct 
 	  if (chan < 0) chan = 0;	/* For IGate, use channel 0 call. */
 	  if (chan >= MAX_TOTAL_CHANS) chan = 0;	// For ICHANNEL, use channel 0 call.
 
+	  // RADIOMODE NONE:  There are no radio channels, but beacons going to the
+	  // IGate server (SENDTO=IG or an ICHANNEL) still use the channel 0 MYCALL.
+
+	  int igate_bound = g_misc_config_p->beacon[j].sendto_type == SENDTO_IGATE ||
+			g_modem_config_p->chan_medium[chan] == MEDIUM_IGATE;
+
+	  if (g_modem_config_p->radio_mode == RADIO_MODE_NONE && igate_bound) {
+	    chan = 0;
+	  }
+
 	  if (g_modem_config_p->chan_medium[chan] == MEDIUM_RADIO ||
 	      g_modem_config_p->chan_medium[chan] == MEDIUM_NETTNC ||
-	      g_modem_config_p->chan_medium[chan] == MEDIUM_SERTNC) {
+	      g_modem_config_p->chan_medium[chan] == MEDIUM_SERTNC ||
+	      (g_modem_config_p->radio_mode == RADIO_MODE_NONE && igate_bound)) {
 
 	    if (strlen(g_modem_config_p->mycall[chan]) > 0 &&
 			 strcasecmp(g_modem_config_p->mycall[chan], "N0CALL") != 0 &&
