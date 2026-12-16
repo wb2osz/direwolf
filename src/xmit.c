@@ -78,6 +78,7 @@
 #include "dlq.h"
 #include "server.h"
 #include "kiss_frame.h"		// for kiss_ackmode_reply()
+#include "recv.h"
 
 
 /*
@@ -174,6 +175,7 @@ static dw_mutex_t audio_out_dev_mutex[MAX_ADEVS];
 
 
 static int wait_for_clear_channel (int channel, int slotttime, int persist, int fulldup);
+static int wait_for_clear_channel2 (int channel, int slotttime, int persist, int fulldup);
 static void xmit_ax25_frames (int c, int p, packet_t pp, int max_bundle);
 static int send_one_frame (int c, int p, packet_t pp);
 static void xmit_speech (int c, packet_t pp);
@@ -1512,6 +1514,39 @@ static void xmit_dtmf (int c, packet_t pp, int speed)
 #define WAIT_CHECK_EVERY_MS 10
 
 static int wait_for_clear_channel (int chan, int slottime, int persist, int fulldup)
+{
+	int listening = 0;
+	int ok;
+
+/*
+ * RADIOMODE TXONLY:  The receiver is normally off so we can't know if the
+ * channel is busy.  If configured, turn on the receiver for a while first.
+ * The usual logic below then waits for a clear channel while still listening.
+ * Not needed for full duplex where we don't check for a busy channel.
+ * The TXINH input can be used, with or without listening, to inhibit transmitting.
+ */
+	if ( ! fulldup &&
+	     save_audio_config_p->radio_mode == RADIO_MODE_TXONLY &&
+	     save_audio_config_p->txonly_listen_ms > 0) {
+
+	  listening = recv_listen_start (chan);
+	  if (listening) {
+	    SLEEP_MS (save_audio_config_p->txonly_listen_ms);
+	  }
+	}
+
+	ok = wait_for_clear_channel2 (chan, slottime, persist, fulldup);
+
+	if ( ! fulldup &&
+	     save_audio_config_p->radio_mode == RADIO_MODE_TXONLY &&
+	     save_audio_config_p->txonly_listen_ms > 0) {
+	  recv_listen_stop (chan);	// Must be called even if start was not successful.
+	}
+
+	return (ok);
+}
+
+static int wait_for_clear_channel2 (int chan, int slottime, int persist, int fulldup)
 {
 	int n = 0;
 
