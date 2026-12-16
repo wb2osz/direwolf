@@ -762,7 +762,10 @@ int audio_open (struct audio_s *pa)
 			adev[a].outbuf_next = 0;
 			memset(adev[a].outbuf_ptr, clear_value, adev[a].outbuf_size_in_bytes);
 
-			if(adev[a].inStream) {
+			/* For RADIOMODE TXONLY, the input stream is started */
+			/* only when needed.  See audio_in_start. */
+
+			if(adev[a].inStream && pa->radio_mode != RADIO_MODE_TXONLY) {
 				err = Pa_StartStream(adev[a].inStream);
 				if(err != paNoError) {
 					dw_printf ("Input stream start Error %s\n", Pa_GetErrorText(err));
@@ -1286,6 +1289,58 @@ void audio_wait (int a)
  *
  *
  *----------------------------------------------------------------*/
+
+/*------------------------------------------------------------------
+ *
+ * Name:        audio_in_start, audio_in_stop
+ *
+ * Purpose:     For RADIOMODE TXONLY, turn the audio input on and off
+ *		so we can listen for a short time before transmitting.
+ *		See audio.c for more details.
+ *
+ *----------------------------------------------------------------*/
+
+int audio_in_start (int a)
+{
+	PaError err;
+
+	assert (a >= 0 && a < MAX_ADEVS);
+
+	if (save_audio_config_p->radio_mode != RADIO_MODE_TXONLY) {
+		return (0);		// Already running all the time.
+	}
+
+	if (adev[a].g_audio_in_type != AUDIO_IN_TYPE_SOUNDCARD || adev[a].inStream == NULL) {
+		return (-1);
+	}
+
+	adev[a].inbuf_len = 0;
+	adev[a].inbuf_next = 0;
+
+	err = Pa_StartStream(adev[a].inStream);
+	if (err != paNoError) {
+		text_color_set(DW_COLOR_ERROR);
+		dw_printf ("Input stream start Error %s\n", Pa_GetErrorText(err));
+		return (-1);
+	}
+	return (0);
+}
+
+void audio_in_stop (int a)
+{
+	assert (a >= 0 && a < MAX_ADEVS);
+
+	if (save_audio_config_p->radio_mode != RADIO_MODE_TXONLY) {
+		return;
+	}
+
+	if (adev[a].inStream != NULL) {
+		Pa_StopStream(adev[a].inStream);
+	}
+	adev[a].inbuf_len = 0;
+	adev[a].inbuf_next = 0;
+}
+
 
 int audio_close (void)
 {

@@ -66,6 +66,24 @@ enum medium_e { MEDIUM_NONE = 0,	// Channel is not valid for use.
 typedef enum sanity_e { SANITY_APRS, SANITY_AX25, SANITY_NONE } sanity_t;
 
 
+/*
+ * How the radio (audio device + internal modems) is used.  New in 1.9.
+ * Set by the RADIOMODE configuration command.
+ */
+
+enum radio_mode_e {
+	RADIO_MODE_NORMAL = 0,	// Traditional operation.  Audio input is always open
+				// and the demodulators run continuously.
+	RADIO_MODE_NONE,	// No radio at all.  Audio devices are not opened and
+				// no modems run.  Only virtual channels (IGate, network TNC)
+				// can be used.  e.g. send beacons directly to APRS-IS.
+	RADIO_MODE_TXONLY	// Transmit only.  The audio output is used for transmitting
+				// but the receive path (audio input + demodulators) is not run,
+				// except optionally for a short time before each transmission
+				// to check that the channel is clear.
+};
+
+
 struct audio_s {
 
 	/* Previously we could handle only a single audio device. */
@@ -99,6 +117,12 @@ struct audio_s {
 
 
 	/* Common to all channels. */
+
+	enum radio_mode_e radio_mode;	/* RADIOMODE command.  Default is RADIO_MODE_NORMAL. */
+
+	int txonly_listen_ms;		/* For RADIO_MODE_TXONLY:  Turn on the receiver for this */
+					/* many milliseconds before transmitting, to check whether */
+					/* the channel is busy.  0 means don't listen at all. */
 
 	char tts_script[80];		/* Script for text to speech. */
 
@@ -516,6 +540,13 @@ int audio_flush (int a);
 void audio_wait (int a);
 
 int audio_close (void);
+
+/* For RADIOMODE TXONLY:  turn audio input on briefly to listen before transmitting. */
+/* audio_in_start returns 0 for success, -1 if not possible. */
+
+int audio_in_start (int a);
+
+void audio_in_stop (int a);
 
 
 #endif  /* ifdef AUDIO_H */
