@@ -1,5 +1,14 @@
 # Revision History
 
+## Unreleased
+
+### New Features:
+
+- New RADIOMODE configuration command to control how the radio(s) are used.  ([Issue 120](https://github.com/wb2osz/direwolf/issues/120))
+  - `RADIOMODE NORMAL` - Default.  Same as before:  audio input always open and demodulators always running.
+  - `RADIOMODE NONE` - Don't open any audio device or run any modem.  For example, send beacons only to an IGate server with `SENDTO=IG`, or use only network TNC channels.  Saves CPU on low power hardware.
+  - `RADIOMODE TXONLY [ms]` - Transmit only, e.g. a balloon tracker.  The receive path is not run.  If a time in milliseconds is given, the receiver is turned on for that long before each transmission and transmitting waits until the channel is clear.
+
 ## Version 1.8.2 -- May 2026
 
 ### Bugs Fixed:

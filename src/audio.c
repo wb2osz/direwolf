@@ -215,6 +215,75 @@ static int calcbufsize(int rate, int chans, int bits)
  *
  *----------------------------------------------------------------*/
 
+/*------------------------------------------------------------------
+ *
+ * Name:        open_soundcard_input
+ *
+ * Purpose:     Open the sound card input (capture) for one audio device.
+ *		Used by audio_open for normal operation, and by audio_in_start
+ *		for RADIOMODE TXONLY where the receiver is used only briefly.
+ *
+ * Inputs:	a	- Audio device number.
+ *		pa	- Audio configuration.
+ *
+ * Returns:     0 for success, -1 for error.
+ *		On success adev[a].inbuf_size_in_bytes is set.
+ *
+ *----------------------------------------------------------------*/
+
+#if USE_ALSA || USE_SNDIO
+
+static int open_soundcard_input (int a, struct audio_s *pa)
+{
+	char *audio_in_name = pa->adev[a].adevice_in;
+
+#if USE_ALSA
+	int err;
+
+	err = snd_pcm_open (&(adev[a].audio_in_handle), audio_in_name, SND_PCM_STREAM_CAPTURE, 0);
+	if (err < 0) {
+	  adev[a].audio_in_handle = NULL;
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("Could not open audio device %s for input\n%s\n", 
+			audio_in_name, snd_strerror(err));
+	  if (err == -EBUSY) {
+	    dw_printf ("This means that some other application is using that device.\n");
+	    dw_printf ("The solution is to identify that other application and stop it.\n");
+	  }
+	  return (-1);
+	}
+
+	adev[a].inbuf_size_in_bytes = set_alsa_params (a, adev[a].audio_in_handle, pa, audio_in_name, "input");
+
+#else	/* USE_SNDIO */
+
+	adev[a].sndio_in_handle = sio_open (audio_in_name, SIO_REC, 0);
+	if (adev[a].sndio_in_handle == NULL) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("Could not open audio device %s for input\n",
+			audio_in_name);
+	  return (-1);
+	}
+
+	adev[a].inbuf_size_in_bytes = set_sndio_params (a, adev[a].sndio_in_handle, pa, audio_in_name, "input");
+
+	if (!sio_start (adev[a].sndio_in_handle)) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("Could not start audio device %s for input\n",
+			audio_in_name);
+	  return (-1);
+	}
+#endif
+
+	if (adev[a].inbuf_size_in_bytes <= 0) {
+	  return (-1);
+	}
+	return (0);
+}
+
+#endif
+
+
 int audio_open (struct audio_s *pa)
 {
 #if !USE_SNDIO
@@ -224,6 +293,11 @@ int audio_open (struct audio_s *pa)
 	int a;
 	char audio_in_name[30];
 	char audio_out_name[30];
+
+	/* Normally the input is open all the time. */
+	/* For RADIOMODE TXONLY it is opened only briefly, if at all, before transmitting. */
+
+	int rx_always = (pa->radio_mode != RADIO_MODE_TXONLY);
 
 
 	save_audio_config_p = pa;
@@ -326,7 +400,20 @@ int audio_open (struct audio_s *pa)
 
             text_color_set(DW_COLOR_INFO);
 
-	    if (strcmp(audio_in_name,audio_out_name) == 0) {
+	    if ( ! rx_always) {
+	      dw_printf ("Audio out device for transmit only: %s %s\n", audio_out_name, ctemp);
+	      if (pa->txonly_listen_ms > 0) {
+	        if (adev[a].g_audio_in_type == AUDIO_IN_TYPE_SOUNDCARD) {
+	          dw_printf ("Audio input device, used only briefly before transmitting: %s %s\n", audio_in_name, ctemp);
+	        }
+	        else {
+	          text_color_set(DW_COLOR_ERROR);
+	          dw_printf ("RADIOMODE TXONLY: Listening before transmit is possible only with a sound card input, not %s.\n", audio_in_name);
+	          text_color_set(DW_COLOR_INFO);
+	        }
+	      }
+	    }
+	    else if (strcmp(audio_in_name,audio_out_name) == 0) {
               dw_printf ("Audio device for both receive and transmit: %s %s\n", audio_in_name, ctemp);
 	    }
 	    else {
@@ -348,37 +435,14 @@ int audio_open (struct audio_s *pa)
  * Soundcard - ALSA.
  */
 	      case AUDIO_IN_TYPE_SOUNDCARD:
-#if USE_ALSA
-	        err = snd_pcm_open (&(adev[a].audio_in_handle), audio_in_name, SND_PCM_STREAM_CAPTURE, 0);
-	        if (err < 0) {
-	          text_color_set(DW_COLOR_ERROR);
-	          dw_printf ("Could not open audio device %s for input\n%s\n", 
-	  		audio_in_name, snd_strerror(err));
-		  if (err == -EBUSY) {
-	            dw_printf ("This means that some other application is using that device.\n");
-	            dw_printf ("The solution is to identify that other application and stop it.\n");
-	          }
-	          return (-1);
-	        }
+#if USE_ALSA || USE_SNDIO
+		/* For RADIOMODE TXONLY, the input is opened only */
+		/* when needed.  See audio_in_start. */
 
-	        adev[a].inbuf_size_in_bytes = set_alsa_params (a, adev[a].audio_in_handle, pa, audio_in_name, "input");
-	    
-#elif USE_SNDIO
-		adev[a].sndio_in_handle = sio_open (audio_in_name, SIO_REC, 0);
-		if (adev[a].sndio_in_handle == NULL) {
-		  text_color_set(DW_COLOR_ERROR);
-		  dw_printf ("Could not open audio device %s for input\n",
-			audio_in_name);
-		  return (-1);
-		}
-
-		adev[a].inbuf_size_in_bytes = set_sndio_params (a, adev[a].sndio_in_handle, pa, audio_in_name, "input");
-
-		if (!sio_start (adev[a].sndio_in_handle)) {
-		  text_color_set(DW_COLOR_ERROR);
-		  dw_printf ("Could not start audio device %s for input\n",
-			audio_in_name);
-		  return (-1);
+		if (rx_always) {
+		  if (open_soundcard_input (a, pa) < 0) {
+		    return (-1);
+		  }
 		}
 
 #else // OSS
@@ -403,6 +467,8 @@ int audio_open (struct audio_s *pa)
  * UDP.
  */
 	      case AUDIO_IN_TYPE_SDR_UDP:
+
+	        if ( ! rx_always) break;	// RADIOMODE TXONLY:  Don't need it.
 
 	        //Create socket and bind socket
 	    
@@ -439,6 +505,8 @@ int audio_open (struct audio_s *pa)
  */
    	      case AUDIO_IN_TYPE_STDIN:
 
+	        if ( ! rx_always) break;	// RADIOMODE TXONLY:  Don't need it.
+
 	        /* Do we need to adjust any properties of stdin? */
 
 	        adev[a].inbuf_size_in_bytes = 1024; 
@@ -472,7 +540,7 @@ int audio_open (struct audio_s *pa)
 
 	    adev[a].outbuf_size_in_bytes = set_alsa_params (a, adev[a].audio_out_handle, pa, audio_out_name, "output");
 
-	    if (adev[a].inbuf_size_in_bytes <= 0 || adev[a].outbuf_size_in_bytes <= 0) {
+	    if ((rx_always && adev[a].inbuf_size_in_bytes <= 0) || adev[a].outbuf_size_in_bytes <= 0) {
 	      return (-1);
 	    }
 
@@ -487,7 +555,7 @@ int audio_open (struct audio_s *pa)
 
 	    adev[a].outbuf_size_in_bytes = set_sndio_params (a, adev[a].sndio_out_handle, pa, audio_out_name, "output");
 
-	    if (adev[a].inbuf_size_in_bytes <= 0 || adev[a].outbuf_size_in_bytes <= 0) {
+	    if ((rx_always && adev[a].inbuf_size_in_bytes <= 0) || adev[a].outbuf_size_in_bytes <= 0) {
 	      return (-1);
 	    }
 
@@ -501,9 +569,12 @@ int audio_open (struct audio_s *pa)
 
 /*
  * Finally allocate buffer for each direction.
+ * For RADIOMODE TXONLY, the input buffer might be allocated later by audio_in_start.
  */
-	    adev[a].inbuf_ptr = malloc(adev[a].inbuf_size_in_bytes);
-	    assert (adev[a].inbuf_ptr  != NULL);
+	    if (adev[a].inbuf_size_in_bytes > 0) {
+	      adev[a].inbuf_ptr = malloc(adev[a].inbuf_size_in_bytes);
+	      assert (adev[a].inbuf_ptr  != NULL);
+	    }
 	    adev[a].inbuf_len = 0;
 	    adev[a].inbuf_next = 0;
 
@@ -1601,6 +1672,103 @@ void audio_wait (int a)
 
 /*------------------------------------------------------------------
  *
+ * Name:        audio_in_start
+ *
+ * Purpose:     For RADIOMODE TXONLY, turn on the audio input for a device
+ *		so we can listen for a short time before transmitting.
+ *
+ * Inputs:	a	- Audio device number.
+ *
+ * Returns:     0 if the input is ready for audio_get.
+ *		-1 if not possible (error or input type which can't be
+ *		used this way).
+ *
+ * Description:	This must be called only from the thread that will then
+ *		call audio_get, and later audio_in_stop.
+ *		In normal mode the input is always open and this does nothing.
+ *
+ *----------------------------------------------------------------*/
+
+int audio_in_start (int a)
+{
+	assert (a >= 0 && a < MAX_ADEVS);
+
+	if (save_audio_config_p->radio_mode != RADIO_MODE_TXONLY) {
+	  return (0);		// Already open all the time.
+	}
+
+	if (adev[a].g_audio_in_type != AUDIO_IN_TYPE_SOUNDCARD) {
+	  return (-1);
+	}
+
+#if USE_ALSA || USE_SNDIO
+
+	if (open_soundcard_input (a, save_audio_config_p) < 0) {
+	  return (-1);
+	}
+
+	if (adev[a].inbuf_ptr != NULL) {
+	  free (adev[a].inbuf_ptr);
+	}
+	adev[a].inbuf_ptr = malloc(adev[a].inbuf_size_in_bytes);
+	assert (adev[a].inbuf_ptr  != NULL);
+
+#else	/* OSS - Single device for both directions is already open. */
+
+	if (adev[a].oss_audio_device_fd < 0 || adev[a].inbuf_ptr == NULL) {
+	  return (-1);
+	}
+#endif
+
+	adev[a].inbuf_len = 0;
+	adev[a].inbuf_next = 0;
+
+	return (0);
+
+} /* end audio_in_start */
+
+
+/*------------------------------------------------------------------
+ *
+ * Name:        audio_in_stop
+ *
+ * Purpose:     For RADIOMODE TXONLY, turn off the audio input after
+ *		a successful audio_in_start.
+ *
+ * Inputs:	a	- Audio device number.
+ *
+ *----------------------------------------------------------------*/
+
+void audio_in_stop (int a)
+{
+	assert (a >= 0 && a < MAX_ADEVS);
+
+	if (save_audio_config_p->radio_mode != RADIO_MODE_TXONLY) {
+	  return;
+	}
+
+#if USE_ALSA
+	if (adev[a].audio_in_handle != NULL) {
+	  snd_pcm_drop (adev[a].audio_in_handle);
+	  snd_pcm_close (adev[a].audio_in_handle);
+	  adev[a].audio_in_handle = NULL;
+	}
+#elif USE_SNDIO
+	if (adev[a].sndio_in_handle != NULL) {
+	  sio_stop (adev[a].sndio_in_handle);
+	  sio_close (adev[a].sndio_in_handle);
+	  adev[a].sndio_in_handle = NULL;
+	}
+#endif
+
+	adev[a].inbuf_len = 0;
+	adev[a].inbuf_next = 0;
+
+} /* end audio_in_stop */
+
+
+/*------------------------------------------------------------------
+ *
  * Name:        audio_close
  *
  * Purpose:     Close the audio device(s).
@@ -1619,24 +1787,29 @@ int audio_close (void)
 	for (a = 0; a < MAX_ADEVS; a++) {
 
 #if USE_ALSA
-	  if (adev[a].audio_in_handle != NULL && adev[a].audio_out_handle != NULL) {
+	  // Input might not be open for RADIOMODE TXONLY.
+	  if (adev[a].audio_out_handle != NULL) {
 
 	    audio_wait (a);
 
-	    snd_pcm_close (adev[a].audio_in_handle);
+	    if (adev[a].audio_in_handle != NULL) {
+	      snd_pcm_close (adev[a].audio_in_handle);
+	    }
 	    snd_pcm_close (adev[a].audio_out_handle);
 
 	    adev[a].audio_in_handle = adev[a].audio_out_handle = NULL;
 
 #elif USE_SNDIO
 
-	  if (adev[a].sndio_in_handle != NULL && adev[a].sndio_out_handle != NULL) {
+	  if (adev[a].sndio_out_handle != NULL) {
 
 	    audio_wait (a);
 
-	    sio_stop (adev[a].sndio_in_handle);
+	    if (adev[a].sndio_in_handle != NULL) {
+	      sio_stop (adev[a].sndio_in_handle);
+	      sio_close (adev[a].sndio_in_handle);
+	    }
 	    sio_stop (adev[a].sndio_out_handle);
-	    sio_close (adev[a].sndio_in_handle);
 	    sio_close (adev[a].sndio_out_handle);
 
 	    adev[a].sndio_in_handle = adev[a].sndio_out_handle = NULL;

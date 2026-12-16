@@ -597,15 +597,20 @@ int audio_open (struct audio_s *pa)
 	         /*
 	          * Start it up.
 	          * The callback function is called when one is filled.
+	          * For RADIOMODE TXONLY, it is started only when needed.  See audio_in_start.
 	          */
 
-	         waveInStart (A->audio_in_handle);
+	         if (pa->radio_mode != RADIO_MODE_TXONLY) {
+	           waveInStart (A->audio_in_handle);
+	         }
 	         break;
 
 /*
  * UDP.
  */
 	       case AUDIO_IN_TYPE_SDR_UDP:
+
+	         if (pa->radio_mode == RADIO_MODE_TXONLY) break;	// Don't need it.
 
 	         {
 	           WSADATA wsadata;
@@ -1109,6 +1114,53 @@ void audio_wait (int a)
  *
  *
  *----------------------------------------------------------------*/
+
+/*------------------------------------------------------------------
+ *
+ * Name:        audio_in_start, audio_in_stop
+ *
+ * Purpose:     For RADIOMODE TXONLY, turn the audio input on and off
+ *		so we can listen for a short time before transmitting.
+ *		See audio.c for more details.
+ *
+ *----------------------------------------------------------------*/
+
+int audio_in_start (int a)
+{
+	assert (a >= 0 && a < MAX_ADEVS);
+	struct adev_s *A = &(adev[a]);
+
+	if (save_audio_config_p->radio_mode != RADIO_MODE_TXONLY) {
+	  return (0);		// Already running all the time.
+	}
+
+	if (A->g_audio_in_type != AUDIO_IN_TYPE_SOUNDCARD || A->audio_in_handle == 0) {
+	  return (-1);
+	}
+
+	if (waveInStart (A->audio_in_handle) != MMSYSERR_NOERROR) {
+	  return (-1);
+	}
+	return (0);
+}
+
+void audio_in_stop (int a)
+{
+	assert (a >= 0 && a < MAX_ADEVS);
+	struct adev_s *A = &(adev[a]);
+
+	if (save_audio_config_p->radio_mode != RADIO_MODE_TXONLY) {
+	  return;
+	}
+
+	// The buffers stay queued.  A partially filled one is
+	// returned through the callback and processed next time.
+
+	if (A->g_audio_in_type == AUDIO_IN_TYPE_SOUNDCARD && A->audio_in_handle != 0) {
+	  waveInStop (A->audio_in_handle);
+	}
+}
+
 
 int audio_close (void)
 {
