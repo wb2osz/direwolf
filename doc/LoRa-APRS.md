@@ -125,7 +125,8 @@ All LoRa settings are in `direwolf.conf`. There is no separate LoRa config file.
   are allowed. Put the block after the VHF channel settings and before any `PBEACON`
   that uses `sendto=n`; a `PBEACON` that comes first fails with "Send to channel N is not valid".
 - **`LCHANNEL` vs. `NCHANNEL`/`SCHANNEL`.** Use `LCHANNEL` for a LoRa hat wired to the
-  Pi's SPI bus. Use `NCHANNEL`/`SCHANNEL` for an external LoRa KISS TNC.
+  Pi's SPI bus. Use `NCHANNEL`/`SCHANNEL` for an external LoRa KISS TNC (see
+  [APRS-LoRa-VHF-APRS-Bridge.pdf](https://raw.githubusercontent.com/wb2osz/direwolf-doc/main/APRS-LoRa-VHF-APRS-Bridge.pdf)).
 - **`LORAHW` vs. the radio settings.** `LORAHW` picks the hardware profile: the module's
   wiring, TCXO and maximum power (see Hardware Profiles below). `LORAFREQ`, `LORASF`,
   `LORABW`, `LORACR`, `LORASW` and `LORATXPOWER` are the radio settings.
