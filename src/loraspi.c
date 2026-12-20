@@ -728,7 +728,7 @@ static bool sx1276_init (lora_chan_t *lc) {
         (lc->sf << 4) | 0x04);   /* 0x04 = RX payload CRC on */
 
     bool ldro = need_ldro(lc);
-    sx1276_write_reg(lc, SX1276_REG_MODEM_CONFIG3, ldro ? 0x08 : 0x00);
+    sx1276_write_reg(lc, SX1276_REG_MODEM_CONFIG3, (ldro ? 0x08 : 0x00) | 0x04);	/* 0x04 = automatic gain */
 
     /* Preamble length = 8 */
     sx1276_write_reg(lc, SX1276_REG_PREAMBLE_MSB, 0x00);
@@ -815,6 +815,7 @@ static int sx1276_receive (lora_chan_t *lc, uint8_t *buf, int maxlen,
     /* RSSI (HF port 868/915 MHz uses -157, LF port 433 MHz uses -164) */
     int rssi_offset = (lc->freq_mhz < 600.0f) ? -164 : -157;
     *rssi_out = rssi_offset + sx1276_read_reg(lc, SX1276_REG_PKT_RSSI);
+    if (snr_raw < 0) *rssi_out += snr_raw / 4;	/* below the noise the register reads high (datasheet 5.5.5) */
 
     return nb;
 }
@@ -917,6 +918,14 @@ static void sx1262_write_reg (lora_chan_t *lc, uint16_t addr, uint8_t val) {
     sx1262_cmd(lc, tx, rx, 4);
 }
 
+static uint8_t sx1262_read_reg (lora_chan_t *lc, uint16_t addr) {
+    uint8_t tx[5] = { SX1262_CMD_READ_REGISTER,
+                      (addr >> 8) & 0xFF, addr & 0xFF, 0, 0 };
+    uint8_t rx[5] = { 0 };
+    sx1262_cmd(lc, tx, rx, 5);
+    return rx[4];		/* one status byte comes before the data */
+}
+
 static void sx1262_reset (lora_chan_t *lc) {
     if (lc->pin_reset < 0) return;
     gpio_write(lc->pin_reset, 0);
@@ -987,6 +996,9 @@ static bool sx1262_init (lora_chan_t *lc) {
     uint8_t pa_cmd[5] = { SX1262_CMD_SET_PA_CONFIG, 0x04, 0x07, 0x00, 0x01 };
     uint8_t pa_rx[5];
     sx1262_cmd(lc, pa_cmd, pa_rx, 5);
+
+    /* Datasheet 15.2: the PA clamps too early into a mismatched antenna unless bits 4:1 are set. */
+    sx1262_write_reg(lc, 0x08D8, sx1262_read_reg(lc, 0x08D8) | 0x1E);
 
     /* TX params: power, ramp time (40 us = 0x04) */
     int8_t pwr = (int8_t)(lc->txpower > 22 ? 22 : lc->txpower);
@@ -1144,6 +1156,10 @@ static bool sx1262_transmit (lora_chan_t *lc, const uint8_t *data, int len) {
         0x00, 0x08, 0x00, (uint8_t)len, 0x01, 0x00 };
     uint8_t pkt_rx[7];
     sx1262_cmd(lc, pkt, pkt_rx, 7);
+
+    /* Datasheet 15.1: bit 2 of 0x0889 must be 0 for LoRa at 500 kHz and 1 otherwise, before each transmission. */
+    uint8_t sens = sx1262_read_reg(lc, 0x0889);
+    sx1262_write_reg(lc, 0x0889, lc->bw_khz == 500.0f ? (sens & ~0x04) : (sens | 0x04));
 
     /* SetTx: timeout=0 (no timeout) */
     uint8_t tx_cmd[4] = { SX1262_CMD_SET_TX, 0x00, 0x00, 0x00 };
