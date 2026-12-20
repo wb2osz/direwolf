@@ -104,7 +104,8 @@ IGLOGIN  N0CALL-10 12345
 
 Replace `N0CALL-10`, `12345` (your APRS-IS passcode, which you can generate at https://apps.magicbug.co.uk/passcode),
 and the latitude and longitude with your own. Set `LORAHW` to your hat; for an 868/915 MHz module also set `LORAFREQ`.
-With no `LORATXPOWER` line the hat transmits at its profile's maximum, up to about 1 W on `meshadv_400m30s`.
+With no `LORATXPOWER` line the hat runs at its profile's full setting.  On `meshadv_400m30s` that is 18 at the chip,
+about 30 dBm (1 W) at the antenna.
 
 To add VHF APRS from an RTL-SDR, replace `ADEVICE null null` with these lines, above `LCHANNEL`:
 
@@ -132,7 +133,7 @@ All LoRa settings are in `direwolf.conf`. There is no separate LoRa config file.
   `LORABW`, `LORACR`, `LORASW` and `LORATXPOWER` are the radio settings.
 - **`LORATXPOWER` is capped by the profile.** If you set it above the profile's maximum
   (for example 8 dBm on `meshadv_400m33s`), Dire Wolf prints an error and clamps it to
-  the hardware limit. If you leave it out, the default is 20 dBm, quietly capped to the profile's maximum.
+  the hardware limit. If you leave it out, the hat runs at its profile's full setting.
 - **What `LORATXPOWER` measures.** It is the power the SX126x/SX127x chip is told to
   produce (the `SetTxParams` value), *before* the module's external power amplifier.
   On E22 M30S and M33S modules the power at the antenna connector is higher than the
@@ -148,7 +149,7 @@ All LoRa settings are in `direwolf.conf`. There is no separate LoRa config file.
   | `LORABW` | 125 | 62.5, 125, 250 or 500 (kHz) |
   | `LORACR` | 5 | 5 to 8 (coding rate 4/5 to 4/8) |
   | `LORASW` | 0x12 | 0x00 to 0xFF |
-  | `LORATXPOWER` | 20, capped to the profile maximum | 0 to 22 (dBm), measured at the chip output, before the module's external PA |
+  | `LORATXPOWER` | the profile's full setting (at most 20) | 0 to 22 (dBm), measured at the chip output, before the module's external PA |
 
   Set `LORAHW` and `LORAFREQ` explicitly if you use a 868/915 MHz module or a different hat.
   A value outside its range is rejected with an error and the default stays in effect.
