@@ -788,7 +788,8 @@ static bool sx1276_init (lora_chan_t *lc) {
 static int sx1276_receive (lora_chan_t *lc, uint8_t *buf, int maxlen,
                            int *rssi_out, float *snr_out) {
     uint8_t irq = sx1276_read_reg(lc, SX1276_REG_IRQ_FLAGS);
-    sx1276_write_reg(lc, SX1276_REG_IRQ_FLAGS, 0xFF);   /* clear all */
+    /* Clear only the flags just read, so one that sets in the meantime is seen next time. */
+    if (irq) sx1276_write_reg(lc, SX1276_REG_IRQ_FLAGS, irq);
 
     if (!(irq & SX1276_IRQ_RX_DONE)) return 0;
     if   (irq & SX1276_IRQ_CRC_ERR)  return -1;
@@ -1069,9 +1070,12 @@ static int sx1262_receive (lora_chan_t *lc, uint8_t *buf, int maxlen,
     /* irq_rx[0]=status, [1]=echoed status, [2]=IRQ[15:8], [3]=IRQ[7:0] */
     uint16_t irq = ((uint16_t)irq_rx[2] << 8) | irq_rx[3];
 
-    uint8_t clr[3] = { SX1262_CMD_CLR_IRQ_STATUS, 0xFF, 0xFF };
-    uint8_t clr_rx[3];
-    sx1262_cmd(lc, clr, clr_rx, 3);
+    /* Clear only the flags just read, so one that sets in the meantime is seen next time. */
+    if (irq) {
+        uint8_t clr[3] = { SX1262_CMD_CLR_IRQ_STATUS, irq_rx[2], irq_rx[3] };
+        uint8_t clr_rx[3];
+        sx1262_cmd(lc, clr, clr_rx, 3);
+    }
 
     if (!(irq & SX1262_IRQ_RX_DONE)) return 0;
     if   (irq & SX1262_IRQ_CRC_ERR)  return -1;
@@ -1513,9 +1517,7 @@ void loraspi_init (struct audio_s *pa) {
 
         /* Initialise chip */
         if (!chip_init(lc)) {
-            close(lc->spi_fd);
-            s_lora_count--;
-            continue;
+            exit (EXIT_FAILURE);	/* Don't run on with a LoRa channel that can't work. */
         }
 
         text_color_set(DW_COLOR_INFO);
