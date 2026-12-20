@@ -91,8 +91,7 @@ All LoRa settings are in `direwolf.conf`. There is no separate LoRa config file.
   are allowed. Put the block after the VHF channel settings and before any `PBEACON`
   that uses `sendto=n`; a `PBEACON` that comes first fails with "Send to channel N is not valid".
 - **`LCHANNEL` vs. `NCHANNEL`/`SCHANNEL`.** Use `LCHANNEL` for a LoRa hat wired to the
-  Pi's SPI bus. Use `NCHANNEL`/`SCHANNEL` for an external LoRa KISS TNC (see
-  APRS-LoRa-VHF-APRS-Bridge.pdf).
+  Pi's SPI bus. Use `NCHANNEL`/`SCHANNEL` for an external LoRa KISS TNC.
 - **`LORAHW` vs. the radio settings.** `LORAHW` picks the hardware profile: the module's
   wiring, TCXO and maximum power (see Hardware Profiles below). `LORAFREQ`, `LORASF`,
   `LORABW`, `LORACR`, `LORASW` and `LORATXPOWER` are the radio settings.
@@ -211,7 +210,7 @@ Profiles are selected with LORAHW in direwolf.conf. They are defined in the s_pr
 | lorapi_rfm98w | Digital Concepts LoRa-Pi (RFM98W) | SX1278 | 433 MHz | 17 dBm | yes | yes |
 | generic_sx1276 | Generic SX1276/SX1278 breakout | SX1276 | varies | 17 dBm | | |
 
-> **33S modules:** we could not find official documentation for the E22-400M33S power table (chip setting versus power at the antenna). Until official information or documented testing is available, the 33S profiles are capped at 8 dBm, like the other 33S entries, and Dire Wolf prints no antenna-power estimate for them. Setting `LORATXPOWER` above 8 on a 33S module can damage its external PA. Dire Wolf clamps the value to the profile limit and prints an error. See [LoRa-Implementation.md](LoRa-Implementation.md#tx-power-clamping) for why.
+> **33S modules:** we could not find official documentation for the E22-400M33S power table (chip setting versus power at the antenna). Until official information or documented testing is available, the 33S profile is capped at 8 dBm, and Dire Wolf prints no antenna-power estimate for it. Setting `LORATXPOWER` above 8 on a 33S module can damage its external PA. Dire Wolf clamps the value to the profile limit and prints an error. See [LoRa-Implementation.md](LoRa-Implementation.md#tx-power-clamping) for why.
 
 > **Antenna power on the E22-400M30S.** The module manual lists the power at the antenna connector for each chip setting. Dire Wolf interpolates this table and prints the result at startup, for example `LORATXPOWER 14 dBm at the chip, about 27.3 dBm (0.53 W) at the antenna connector`.
 >
@@ -257,7 +256,7 @@ Start Dire Wolf with `-d L` for extra driver diagnostics, such as the chip statu
 
 ## What works over a LoRa channel
 
-- **Works:** beacons (`PBEACON sendto=n`), digipeating (`DIGIPEAT`), the APRS-IS iGate (received LoRa packets go to APRS-IS; add `IGTXVIA 10` to send packets from APRS-IS out over LoRa), KISS and AGW clients, and `IGTXVIA`. AGW clients see the channel as `PortN LoRa`.
+- **Works:** beacons (`PBEACON sendto=n`), digipeating (`DIGIPEAT`), the APRS-IS iGate (received LoRa packets go to APRS-IS; add `IGTXVIA 10` to send packets from APRS-IS out over LoRa), and KISS and AGW clients. AGW clients see the channel as `PortN LoRa`.
 - **Not supported:** connected-mode AX.25 (`CDIGIPEAT`, `ax25_link`) is limited to radio channels with a modem.
 - **Only APRS frames go out:** LoRa APRS sends packets as TNC2 text, which has no place for the AX.25 control field or PID. A frame that is not a UI frame with PID F0 (for example a connected-mode frame from a KISS client) is not sent on the LoRa channel, and an error is printed.
 - **No channel-access control:** the LoRa driver transmits when a packet reaches the queue. It does not listen first, and `TXDELAY`, `PERSIST` and `SLOTTIME` do not apply. Keep beacon intervals long, especially at SF12, where one packet takes over two seconds. Observe your local duty-cycle and band rules.

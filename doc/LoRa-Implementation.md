@@ -102,7 +102,7 @@ LoRa implementation.
 
 | File | Purpose |
 |------|---------|
-| `install-lora.sh` | Raspberry Pi installer: dependencies (including `libgpiod-dev`), build, SPI enable, a starter `~/direwolf.conf` and a systemd service. `--upgrade` rebuilds and restarts whichever service is active (`direwolf` or a custom name). The generated service runs as the login user and pipes `rtl_fm` into Dire Wolf, so it assumes an RTL-SDR dongle. |
+| `install-lora.sh` | Raspberry Pi installer: dependencies (including `libgpiod-dev`), build, SPI enable, a starter `~/direwolf.conf` and a systemd service. `--upgrade` rebuilds and restarts whichever service is active (`direwolf` or a custom name). The generated service runs as the login user; it pipes `rtl_fm` into Dire Wolf only if you say you have an RTL-SDR dongle. |
 
 ### Documentation
 
@@ -169,7 +169,7 @@ Key design decisions that upstream reviewers may ask about:
 - **Native SPI driver (`LCHANNEL`)** — `loraspi.c` opens `/dev/spidevX.Y` directly via
   `ioctl` and controls reset/IRQ/TX_EN/RX_EN pins via libgpiod. No external Python
   library is required. Two threads per channel: rx_thread polls the chip every 10 ms (about 100 Hz; the IRQ pins in the profiles are not used for
-  receive) and injects received frames via `dlq_rec_frame()`; tx_thread pulls from a semaphore-triggered
+  receive) and injects received frames via `dlq_rec_frame()`; tx_thread pulls from a condition-variable
   queue and calls `chip_transmit()`. A per-channel `pthread_mutex_t` serialises all
   SPI bus access between the two threads. After TX completes the chip drops to STDBY;
   `chip_start_rx()` is called immediately to re-arm continuous receive mode.

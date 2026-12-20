@@ -26,8 +26,8 @@
  *     converts AX.25 packet → TNC2 text
  *     pushes to per-channel tx_queue
  *
- * GPIO is accessed via Linux sysfs (/sys/class/gpio/) — no extra
- * library dependency beyond a standard Linux kernel.
+ * GPIO is accessed with libgpiod.  Legacy sysfs is used only if libgpiod was
+ * not found at build time.
  */
 
 #include "direwolf.h"
