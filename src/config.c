@@ -1577,7 +1577,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	  }
 
 /*
- * LORABW  bandwidth_khz    (125, 250, or 500)
+ * LORABW  bandwidth_khz    (62.5, 125, 250, or 500)
  *	Example: LORABW 125
  */
 	  else if (strcasecmp(t, "LORABW") == 0) {
@@ -1589,8 +1589,8 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	    t = split(NULL,0);
 	    if (t != NULL) {
 	      float bw = (float)atof(t);
-	      if (bw == 125.0f || bw == 250.0f || bw == 500.0f) p_audio_config->lora_bw_khz[channel] = bw;
-	      else { text_color_set(DW_COLOR_ERROR); dw_printf ("Line %d: LORABW must be 125, 250 or 500.\n", line); }
+	      if (bw == 62.5f || bw == 125.0f || bw == 250.0f || bw == 500.0f) p_audio_config->lora_bw_khz[channel] = bw;
+	      else { text_color_set(DW_COLOR_ERROR); dw_printf ("Line %d: LORABW must be 62.5, 125, 250 or 500.\n", line); }
 	    }
 	  }
 

@@ -111,7 +111,7 @@ All LoRa settings are in `direwolf.conf`. There is no separate LoRa config file.
   | `LORAHW` | `meshadv_400m30s` (1 W, 433 MHz) | a profile name from the table below (not case-sensitive) |
   | `LORAFREQ` | 433.775 | 137 to 1020 MHz |
   | `LORASF` | 12 | 7 to 12 |
-  | `LORABW` | 125 | 125, 250 or 500 (kHz) |
+  | `LORABW` | 125 | 62.5, 125, 250 or 500 (kHz) |
   | `LORACR` | 5 | 5 to 8 (coding rate 4/5 to 4/8) |
   | `LORASW` | 0x12 | 0x00 to 0xFF |
   | `LORATXPOWER` | 20, capped to the profile maximum | 0 to 22 (dBm), measured at the chip output, before the module's external PA |

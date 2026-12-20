@@ -587,6 +587,27 @@ static void spi_transfer (int fd, int cs_pin, const uint8_t *tx, uint8_t *rx, in
 }
 
 /* =========================================================================
+ * Timing
+ * ========================================================================= */
+
+/* Low data rate optimisation is required when a symbol lasts 16.38 ms or more. */
+static bool need_ldro (const lora_chan_t *lc) {
+    return (double)(1 << lc->sf) / lc->bw_khz >= 16.38;
+}
+
+/* How long to wait for a transmission to finish: twice the time on air (8 symbol preamble,
+ * explicit header, CRC on) plus a second.  The longest frames take well over 10 seconds at
+ * slow settings, so a fixed limit would cut them off. */
+static int tx_timeout_ms (const lora_chan_t *lc, int len) {
+    double symbol_ms = (double)(1 << lc->sf) / lc->bw_khz;
+    int bits = 8 * len - 4 * lc->sf + 28 + 16;
+    int bits_per_block = 4 * (lc->sf - (need_ldro(lc) ? 2 : 0));
+    int blocks = bits > 0 ? (bits + bits_per_block - 1) / bits_per_block : 0;
+    double symbols = 8 + 4.25 + 8 + blocks * lc->cr;
+    return (int)(2 * symbols * symbol_ms) + 1000;
+}
+
+/* =========================================================================
  * SX1276 register-level driver
  * ========================================================================= */
 
@@ -700,8 +721,7 @@ static bool sx1276_init (lora_chan_t *lc) {
     sx1276_write_reg(lc, SX1276_REG_MODEM_CONFIG2,
         (lc->sf << 4) | 0x04);   /* 0x04 = RX payload CRC on */
 
-    /* Low data rate optimise for SF11/SF12 at BW125 */
-    bool ldro = (lc->sf >= 11 && lc->bw_khz <= 125);
+    bool ldro = need_ldro(lc);
     sx1276_write_reg(lc, SX1276_REG_MODEM_CONFIG3, ldro ? 0x08 : 0x00);
 
     /* Preamble length = 8 */
@@ -809,8 +829,9 @@ static bool sx1276_transmit (lora_chan_t *lc, const uint8_t *data, int len) {
 
     sx1276_write_reg(lc, SX1276_REG_OP_MODE, SX1276_MODE_TX);
 
-    /* Poll TX_DONE (timeout 10 s) */
-    for (int i = 0; i < 10000; i++) {
+    /* Poll TX_DONE */
+    int timeout_ms = tx_timeout_ms(lc, len);
+    for (int i = 0; i < timeout_ms; i++) {
         usleep(1000);
         if (sx1276_read_reg(lc, SX1276_REG_IRQ_FLAGS) & SX1276_IRQ_TX_DONE) {
             sx1276_write_reg(lc, SX1276_REG_IRQ_FLAGS, 0xFF);
@@ -982,7 +1003,7 @@ static bool sx1262_init (lora_chan_t *lc) {
     else                         bw_code = 0x06;
 
     uint8_t cr_code = (uint8_t)(lc->cr - 4);   /* 4/5=1 4/6=2 4/7=3 4/8=4 */
-    bool ldro = (lc->sf >= 11 && lc->bw_khz <= 125);
+    bool ldro = need_ldro(lc);
     uint8_t mod[5] = { SX1262_CMD_SET_MODULATION_PARAMS,
         (uint8_t)lc->sf, bw_code, cr_code, ldro ? 0x01 : 0x00 };
     uint8_t mod_rx[5];
@@ -1119,7 +1140,7 @@ static bool sx1262_transmit (lora_chan_t *lc, const uint8_t *data, int len) {
     uint8_t tx_rx[4];
     sx1262_cmd(lc, tx_cmd, tx_rx, 4);
 
-    /* Poll for TX completion — up to 12 s.
+    /* Poll for TX completion, for as long as tx_timeout_ms() allows.
      * Primary:  GetIrqStatus — TX_DONE flag (bit 0) set when packet sent.
      * Fallback: GetStatus    — watch chipMode transition TX(0x06)→STDBY(0x02).
      *
@@ -1130,7 +1151,8 @@ static bool sx1262_transmit (lora_chan_t *lc, const uint8_t *data, int len) {
     bool seen_tx_mode = false;
     uint16_t last_irq = 0;
     uint8_t  last_mode = 0;
-    for (int i = 0; i < 12000; i++) {
+    int timeout_ms = tx_timeout_ms(lc, len);
+    for (int i = 0; i < timeout_ms; i++) {
         usleep(1000);
 
         /* --- GetIrqStatus check --- */
