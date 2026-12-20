@@ -81,6 +81,40 @@ The `--upgrade` flag skips the config prompts and does not overwrite `~/direwolf
 
 ## Configuration (direwolf.conf)
 
+### A minimal setup
+
+Every `LORA*` radio setting has a default, so a LoRa-only iGate needs very little:
+
+```
+ADEVICE null null
+
+LCHANNEL 10
+MYCALL   N0CALL-10
+LORAHW   meshadv_400m30s      # your hat: see Hardware Profiles below
+
+# Optional.  These are the defaults; remove the # to change one.
+#LORAFREQ 433.775             # MHz
+#LORASF   12                  # 7 to 12.  Many networks use 7, so match the stations near you.
+
+PBEACON sendto=10 delay=1 every=30 symbol="igate" overlay=L lat=0.0000 long=0.0000
+
+IGSERVER noam.aprs2.net
+IGLOGIN  N0CALL-10 12345
+```
+
+Replace `N0CALL-10`, `12345` (your APRS-IS passcode, which you can generate at https://apps.magicbug.co.uk/passcode),
+and the latitude and longitude with your own. Set `LORAHW` to your hat; for an 868/915 MHz module also set `LORAFREQ`.
+With no `LORATXPOWER` line the hat transmits at its profile's maximum, up to about 1 W on `meshadv_400m30s`.
+
+To add VHF APRS from an RTL-SDR, replace `ADEVICE null null` with these lines, above `LCHANNEL`:
+
+```
+ADEVICE stdin null
+CHANNEL 0
+MYCALL  N0CALL-10
+MODEM   1200
+```
+
 ### Where the LoRa settings live
 
 All LoRa settings are in `direwolf.conf`. There is no separate LoRa config file.
@@ -118,41 +152,6 @@ All LoRa settings are in `direwolf.conf`. There is no separate LoRa config file.
   Set `LORAHW` and `LORAFREQ` explicitly if you use a 868/915 MHz module or a different hat.
   A value outside its range is rejected with an error and the default stays in effect.
 
-```
-# VHF APRS via RTL-SDR (piped from rtl_fm on stdin)
-# With no RTL-SDR (LoRa only) use: ADEVICE null null
-ADEVICE stdin null
-CHANNEL 0
-MYCALL W1ABC-10
-MODEM 1200
-
-# ---- LoRa channel (native SPI HAT) ----
-# Every line from LCHANNEL down to the next CHANNEL/LCHANNEL/SCHANNEL line applies to the LoRa channel.
-# LORAHW picks the module wiring/TCXO and its maximum power; the other LORA* lines are radio settings.
-LCHANNEL 10
-MYCALL W1ABC-10
-LORAHW lorapi_rfm98w        # hardware profile (see table below)
-LORAFREQ 433.775            # MHz (default; the most common LoRa APRS frequency)
-LORASF 12                   # spreading factor
-LORABW 125                  # kHz bandwidth
-LORACR 5                    # coding rate 4/5
-LORASW 0x12                 # LoRa APRS sync word
-LORATXPOWER 17              # dBm at the chip, before the module's PA (optional; default 20, capped to the profile maximum)
-
-# Position beacon over LoRa RF
-PBEACON delay=1 every=30 sendto=10 overlay=L symbol="igate" lat=0.0000 long=0.0000 comment="LoRa APRS iGate"
-
-# iGate -- forward received packets to APRS-IS
-IGSERVER noam.aprs2.net
-IGLOGIN W1ABC-10 12345
-
-# Also beacon position to APRS-IS
-PBEACON delay=1 every=30 sendto=IG overlay=L symbol="igate" lat=0.0000 long=0.0000 comment="LoRa APRS iGate"
-```
-
-Replace 0.0000 with your actual latitude and longitude in decimal degrees.
-Replace lorapi_rfm98w with the profile matching your hardware (see table below). For a 868/915 MHz module such as `lorapi_rfm95w`, also set `LORAFREQ` to your regional LoRa APRS frequency.
-Generate your APRS passcode at https://apps.magicbug.co.uk/passcode if needed.
 
 ---
 
