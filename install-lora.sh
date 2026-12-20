@@ -340,7 +340,7 @@ EOF
     info "Enabling service..."
     systemctl daemon-reload
     systemctl enable direwolf
-    systemctl start direwolf
+    systemctl restart direwolf    # also picks up a new binary and config on a re-run
 }
 
 # ---------------------------------------------------------------------------
