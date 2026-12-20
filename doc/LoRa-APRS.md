@@ -269,7 +269,8 @@ Start Dire Wolf with `-d L` for extra driver diagnostics, such as the chip statu
 
 **No init message at startup**
 - Check SPI is enabled: `ls /dev/spidev*`
-- Verify LORAHW in direwolf.conf matches a known profile name. An unknown name prints a config error at startup but is not fatal: the channel keeps the default MeshAdv wiring, which will not work on a different hat (expect a BUSY timeout or "SX1276 not found").
+- Verify LORAHW in direwolf.conf matches a known profile name. Dire Wolf stops with an error if the name is unknown.
+- If SPI is not enabled, Dire Wolf stops with an error. Enable it with `sudo raspi-config` and reboot.
 - Check SPI device permissions: `ls -l /dev/spidev*` (your user needs the `spi` group)
 - Make sure the LoRa hat is fully and correctly seated on the GPIO header
 

@@ -61,7 +61,8 @@ void loraspi_init (struct audio_s *pa) {
 }
 void loraspi_send_packet (int chan, packet_t pp) { (void)chan; (void)pp; }
 void loraspi_set_debug (int level) { (void)level; }
-int  loraspi_apply_profile (int chan, const char *name, struct audio_s *pa) { (void)chan; (void)name; (void)pa; return -1; }
+/* 0, so a LORAHW line is not reported as unknown here; loraspi_init says that LoRa needs Linux. */
+int  loraspi_apply_profile (int chan, const char *name, struct audio_s *pa) { (void)chan; (void)name; (void)pa; return 0; }
 #else
 
 /* POSIX and Linux-only headers: kept inside the guard so macOS, BSD and
@@ -556,7 +557,12 @@ static int spi_open (int bus, int dev, uint32_t speed_hz) {
     int fd = open(path, O_RDWR);
     if (fd < 0) {
         text_color_set(DW_COLOR_ERROR);
-        dw_printf ("loraspi: cannot open %s: %s\n", path, strerror(errno));
+        int err = errno;
+        dw_printf ("loraspi: cannot open %s: %s\n", path, strerror(err));
+        if (err == ENOENT)
+            dw_printf ("loraspi: SPI is probably not enabled.  Run \"sudo raspi-config\", choose Interface Options, then SPI, and reboot.\n");
+        else if (err == EACCES)
+            dw_printf ("loraspi: add your user to the spi group (sudo usermod -a -G spi $USER), then log in again.\n");
         return -1;
     }
     uint8_t mode = SPI_MODE_0;
@@ -1502,8 +1508,7 @@ void loraspi_init (struct audio_s *pa) {
                               pa->lora_spi_speed[chan] > 0 ?
                                   (uint32_t)pa->lora_spi_speed[chan] : 2000000U);
         if (lc->spi_fd < 0) {
-            s_lora_count--;
-            continue;
+            exit (EXIT_FAILURE);	/* Don't run on with a LoRa channel that can't work. */
         }
 
         /* Initialise chip */

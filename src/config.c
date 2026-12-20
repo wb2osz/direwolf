@@ -1537,6 +1537,7 @@ void config_init (char *fname, struct audio_s *p_audio_config,
 	    if (loraspi_apply_profile(channel, t, p_audio_config) != 0) {
 	      text_color_set(DW_COLOR_ERROR);
 	      dw_printf ("Line %d: Unknown LoRa hardware profile '%s'.\n", line, t);
+	      exit (EXIT_FAILURE);	/* The default wiring and power could be wrong for this hat. */
 	    }
 	  }
 
