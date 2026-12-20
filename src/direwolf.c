@@ -1285,7 +1285,7 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 	  case fec_type_none:
 	  default:
 	    // Possible fix_bits indication.
-	    if (audio_config.achan[chan].fix_bits != RETRY_NONE || audio_config.achan[chan].passall) {
+	    if (chan < MAX_RADIO_CHANS && (audio_config.achan[chan].fix_bits != RETRY_NONE || audio_config.achan[chan].passall)) {
 	      assert (retries >= RETRY_NONE && retries <= RETRY_MAX);
 	      snprintf (display_retries, sizeof(display_retries), " [%s] ", retry_text[(int)retries]);
 	    }
@@ -1313,6 +1313,12 @@ void app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, alev
 
 	text_color_set(DW_COLOR_DEBUG);
 	dw_printf ("\n");
+
+// A LoRa channel has a signal strength in dBm, which is negative, rather than an audio level.
+
+	if (( ! q_h_opt ) && audio_config.chan_medium[chan] == MEDIUM_LORA && h != -1) {
+	  dw_printf ("%s%s  %s\n", h != AX25_SOURCE ? "Digipeater " : "", heard, spectrum);
+	}
 
 // The HEARD line.
 

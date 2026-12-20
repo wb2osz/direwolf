@@ -1394,8 +1394,8 @@ static void *rx_thread (void *arg) {
             memset(&alevel, 0, sizeof(alevel));
             alevel.rec = rssi;
 
-            /* Build spectrum string: "LoRa RSSI=-NNNdBm SNR=X.XdB".  Dire Wolf's
-             * normal decode line prints it, so the packet text appears only once. */
+            /* Build spectrum string: "LoRa RSSI=-NNNdBm SNR=X.XdB".  Dire Wolf prints
+             * it on a line of its own above the packet. */
             char spectrum[48];
             snprintf(spectrum, sizeof(spectrum), "LoRa RSSI=%ddBm SNR=%.1fdB", rssi, snr);
 
