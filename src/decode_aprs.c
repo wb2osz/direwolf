@@ -385,6 +385,12 @@ void decode_aprs (decode_aprs_t *A, packet_t pp, int quiet, char *third_party_sr
 	      A->g_packet_type = packet_type_item;
 	      break;
 		
+	    case ',':		/* Invalid data or test data. */
+
+	      A->g_packet_type = packet_type_test_data;
+	      strlcpy (A->g_data_type_desc, "Invalid or Test Data", sizeof(A->g_data_type_desc));
+	      break;
+
 	    case '/':		/* Position with timestamp (no APRS messaging) */
 	    case '@':		/* Position with timestamp (with APRS messaging) */
 
@@ -1722,6 +1728,7 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 // The rest is a comment which can have other information cryptically embedded.
 // Remove any trailing CR, which I would argue, violates the protocol spec.
 // It is essential to keep trailing spaces.  e.g. VX-8 device id suffix is "_ "
+// which seems like a poor choice.
 
 	if (ilen <= sizeof(struct aprs_mic_e_s)) {
 	  // Too short for a comment.  We are finished.
@@ -1826,8 +1833,12 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
  *		:xxxxxxxxx:EQNS.		Telemetry metadata, Equation Coefficients
  *		:xxxxxxxxx:BITS.		Telemetry metadata, Bit Sense/Project Name
  *		:xxxxxxxxx:?			Directed Station Query
+ *
  *		:xxxxxxxxx:ackNNNN		Message acknowledged (received)
  *		:xxxxxxxxx:rejNNNNN		Message rejected (unable to accept)
+ *						These two should only be generated when the message
+ *						is addressed to a specific station.  There is at least
+ *						one defective implementation that responds to a bulletin.
  *
  *		:xxxxxxxxx: ...			Message with no message number.
  *						(Text may not contain the { character because
@@ -3157,7 +3168,7 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	
 	if (wp[3] == '/')
 	{
-	  if (sscanf (wp, "%3d", &n))
+	  if (sscanf (wp, "%3d", &n) > 0)
 	  {
 	    // Data Extension format.
 	    // Fine point:  Officially, should be values of 001-360.
@@ -3165,7 +3176,7 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	    // In practice we see do see "000" here.
 	    A->g_course = n;
 	  }
-	  if (sscanf (wp+4, "%3d", &n))
+	  if (sscanf (wp+4, "%3d", &n) > 0)
 	  {
 	    A->g_speed_mph = DW_KNOTS_TO_MPH(n);  /* yes, in knots */
 	  }
@@ -4291,11 +4302,11 @@ static int data_extension_comment (decode_aprs_t *A, char *pdext)
 
 	if (pdext[3] == '/')
 	{
-	  if (sscanf (pdext, "%3d", &n))
+	  if (sscanf (pdext, "%3d", &n) > 0)
 	  {
 	    A->g_course = n;
 	  }
-	  if (sscanf (pdext+4, "%3d", &n))
+	  if (sscanf (pdext+4, "%3d", &n) > 0)
 	  {
 	    A->g_speed_mph = DW_KNOTS_TO_MPH(n);
 	  }
@@ -4376,7 +4387,7 @@ static int data_extension_comment (decode_aprs_t *A, char *pdext)
 
 	if (strncmp(pdext, "RNG", 3) == 0)
 	{
-	  if (sscanf (pdext+3, "%4d", &n))
+	  if (sscanf (pdext+3, "%4d", &n) > 0)
 	  {
 	    A->g_range = n;
 	  }
