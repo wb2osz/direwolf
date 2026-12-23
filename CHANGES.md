@@ -24,6 +24,8 @@
 
 - New text background modes.  Windows: 2 for black background.  Others: 5 to leave current background color alone, 6 for black background.
 
+- New LCHANNEL feature: native LoRa APRS channel for a LoRa hat on the Raspberry Pi SPI bus (SX1276/SX1278 and SX1262/SX1268), with beacons, digipeating and IGate.  Linux only.  See [doc/LoRa-APRS.md](doc/LoRa-APRS.md).
+
 ## Version 1.8.1 -- November 2025
 
 ### Bug Fixed:

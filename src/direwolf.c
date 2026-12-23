@@ -132,6 +132,7 @@
 #include "deviceid.h"
 #include "nettnc.h"
 #include "sertnc.h"
+#include "loraspi.h"
 
 
 //static int idx_decoded = 0;
@@ -236,6 +237,7 @@ int main (int argc, char *argv[])
 #if USE_HAMLIB
 	int d_h_opt = 0;	/* "-d h" option for hamlib debugging.  Repeat for more detail */
 #endif
+	int d_L_opt = 0;	/* "-d L" option for the LoRa SPI driver. */
 	int d_x_opt = 1;	/* "-d x" option for FX.25.  Default minimal. Repeat for more detail.  -qx to silence. */
 	int d_2_opt = 0;	/* "-d 2" option for IL2P.  Default minimal. Repeat for more detail. */
 	int d_c_opt = 0;	/* "-d c" option for connected mode data link state machine. */
@@ -675,6 +677,8 @@ int main (int argc, char *argv[])
 
 	      case 'u':  d_u_opt = 1; break;
 
+	      case 'L':  d_L_opt++; loraspi_set_debug (d_L_opt); break;	// LoRa SPI driver
+
 		// separate out gps & waypoints.
 
 	      case 'g':  d_g_opt++; break;
@@ -1082,6 +1086,7 @@ int main (int argc, char *argv[])
  */
 	nettnc_init (&audio_config);
 	sertnc_init (&audio_config);
+	loraspi_init (&audio_config);
 
 /*
  * Initialize the touch tone decoder & APRStt gateway.
@@ -1301,7 +1306,7 @@ int app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, aleve
 	  case fec_type_none:
 	  default:
 	    // Possible fix_bits indication.
-	    if (audio_config.achan[chan].fix_bits != RETRY_NONE || audio_config.achan[chan].passall) {
+	    if (chan < MAX_RADIO_CHANS && (audio_config.achan[chan].fix_bits != RETRY_NONE || audio_config.achan[chan].passall)) {
 	      assert (retries >= RETRY_NONE && retries <= RETRY_MAX);
 	      snprintf (display_retries, sizeof(display_retries), " [%s] ", retry_text[(int)retries]);
 	    }
@@ -1329,6 +1334,12 @@ int app_process_rec_packet (int chan, int subchan, int slice, packet_t pp, aleve
 
 	text_color_set(DW_COLOR_DEBUG);
 	dw_printf ("\n");
+
+// A LoRa channel has a signal strength in dBm, which is negative, rather than an audio level.
+
+	if (( ! q_h_opt ) && audio_config.chan_medium[chan] == MEDIUM_LORA && h != -1) {
+	  dw_printf ("%s%s  %s\n", h != AX25_SOURCE ? "Digipeater " : "", heard, spectrum);
+	}
 
 // The HEARD line.
 
