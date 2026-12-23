@@ -59,6 +59,10 @@ typedef struct decode_aprs_s {
         double g_lat, g_lon;		/* Location, degrees.  Negative for South or West. */
 					/* Set to G_UNKNOWN if missing or error. */
 
+	int g_ambiguity;		/* Number of trailing spaces in the latitude. 0,1,2,3,4. */
+
+	int g_was_compressed;		/* true if it was a COMPRESSED Position Report. */
+
         char g_maidenhead[12];		/* 4 or 6 (or 8?) character maidenhead locator. */
 
         char g_name[12];		/* Object or item name. Max. 9 characters. */
@@ -70,12 +74,14 @@ typedef struct decode_aprs_s {
 	// This is so pfilter.c:filt_t does not need to duplicate the same work.
 
 	int g_has_thirdparty_header;
+	
 	enum packet_type_e {
 			packet_type_none=0,
 			packet_type_position,
 			packet_type_weather,
 			packet_type_object,
 			packet_type_item,
+			packet_type_test_data,
 			packet_type_message,
 			packet_type_query,
 			packet_type_capabilities,

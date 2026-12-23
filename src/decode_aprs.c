@@ -187,6 +187,9 @@ void decode_aprs (decode_aprs_t *A, packet_t pp, int quiet, char *third_party_sr
 
 	A->g_lat = G_UNKNOWN;
 	A->g_lon = G_UNKNOWN;
+	A->g_ambiguity = 0;
+	A->g_was_compressed = 0;	/* So we can complain about !DAO! being used */
+					/* with a Compressed Position Report. */
 
 	A->g_speed_mph = G_UNKNOWN;
 	A->g_course = G_UNKNOWN;
@@ -773,6 +776,15 @@ void decode_aprs_print (decode_aprs_t *A) {
 	  snprintf (stemp, sizeof(stemp), "%s, %s", s_lat, s_lon);
 	}
 
+	if (A->g_ambiguity > 0) {
+	  char ambig[64];
+	  // Try using single UTF-8 character for +-
+	  snprintf (ambig, sizeof(ambig), ", ambiguity roughly \xC2\xB1 %d m (%d ft)",
+				9 * (int)pow(10, A->g_ambiguity),
+				30 * (int)pow(10, A->g_ambiguity));
+	  strlcat (stemp, ambig, sizeof(stemp));
+	}
+
 	if (strlen(A->g_aprstt_loc) > 0) {
 	  if (strlen(stemp) > 0) strlcat (stemp, ", ", sizeof(stemp));
 	  strlcat (stemp, A->g_aprstt_loc, sizeof(stemp));
@@ -1056,8 +1068,6 @@ just a heuristic added after noticing a pair of packets like this?
 	    process_comment (A, q->comment, -1);
 	  }
 	}
-
-
 }
 
 
@@ -1200,6 +1210,12 @@ static void aprs_ll_pos_time (decode_aprs_t *A, unsigned char *info, int ilen)
  *		$GPRMC,063909,A,3349.4302,N,11700.3721,W,43.022,89.3,291099,13.6,E*52
  *		$GPVTG,318.7,T,,M,35.1,N,65.0,K*69
  *
+ * Obsolete:	This feature should be considered obsolete.
+ *		It was a hack for very early trackers, with extreme resource limitations,
+ *		that could not parse the NMEA sentence and produce a normal Position Report.
+ *		It's not the previous Century anymore.  Receiving applications shouldn't
+ *		have to carry all this useless baggage which might never be used.
+ *
  *------------------------------------------------------------------*/
 
 
@@ -1224,8 +1240,6 @@ static void aprs_raw_nmea (decode_aprs_t *A, unsigned char *info, int ilen)
 	  A->g_altitude_ft = DW_METERS_TO_FEET(alt_meters);
 	  strlcpy (A->g_data_type_desc, "Raw GPS data", sizeof(A->g_data_type_desc));
 	}
-
-	// TODO (low): add a few other sentence types.
 
 } /* end aprs_raw_nmea */
 
@@ -3593,18 +3607,62 @@ static void aprs_ultimeter (decode_aprs_t *A, char *info, int ilen)
  * Description:	This provides resolution of about 60 feet.
  *		This can be improved by using !DAO! in the comment.
  *
+ * Position Ambiguity:
+ *		In some instances - for example, where the exact position is not known - the
+ *		sending station may wish to reduce the number of digits of precision in the
+ *		latitude and longitude. In this case, the mm and hh digits in the latitude
+ *		may be progressively replaced by a space character as the amount of imprecision
+ *		increases. For example:
+ *			4903.5 N	represents latitude to nearest 1/10th of a minute.
+ *			4903.  N	represents latitude to nearest minute.
+ *			490 .  N	represents latitude to nearest 10 minutes.
+ *			49  .  N	represents latitude to nearest degree.
+ *
+ *		The level of ambiguity specified in the latitude will automatically apply to
+ *		the longitude as well - it is permissible but not necessary to include any space
+ *		characters in the longitude.
+ *		For example, the coordinates:
+ *			4903.  N/07201.75W-
+ *		represent the position to the nearest minute. That is, the hundredths of minutes
+ *		of latitude and longitude may take any value in the range 00-99.
+ *
+ * TODO:	Is position ambiguity possible for compressed position and MIC-E?
+ *
  *------------------------------------------------------------------*/
-
 
 static void decode_position (decode_aprs_t *A, position_t *ppos)
 {
+	if (ppos->lat[6] == ' ') {		// .01 arcminute
+	  A->g_ambiguity = 1;
+	  if (ppos->lat[5] == ' ') {		// .1 arcminute
+	    A->g_ambiguity = 2;
+	    if (ppos->lat[3] == ' ') {		// 1 arcminute
+	      A->g_ambiguity = 3;
+	      if (ppos->lat[2] == ' ') {	// 10 arcminutes
+	        A->g_ambiguity = 4;
+	      }
+	    }
+	  }
+	}
 
-	  A->g_lat = get_latitude_8 (ppos->lat, A->g_quiet);
-	  A->g_lon = get_longitude_9 (ppos->lon, A->g_quiet);
+	// For position ambiguity, we will create a value in the middle of the range
+	// and later inform the user of the level of ambiguity.
 
-	  A->g_symbol_table = ppos->sym_table_id;
-	  A->g_symbol_code = ppos->symbol_code;
+	static const char *middle[5] = { "", "5", "50", "5.00", "30.00" };
+
+	if (A->g_ambiguity >= 1 && A->g_ambiguity <= 4) {
+	  int len = strlen(middle[A->g_ambiguity]);
+	  memcpy ( &(ppos->lat[7-len]), middle[A->g_ambiguity], len);
+	  memcpy ( &(ppos->lon[8-len]), middle[A->g_ambiguity], len);
+	}
+
+	A->g_lat = get_latitude_8 (ppos->lat, A->g_quiet);
+	A->g_lon = get_longitude_9 (ppos->lon, A->g_quiet);
+
+	A->g_symbol_table = ppos->sym_table_id;
+	A->g_symbol_code = ppos->symbol_code;
 }
+
 
 /*------------------------------------------------------------------
  *
@@ -3646,6 +3704,8 @@ static void decode_position (decode_aprs_t *A, position_t *ppos)
 
 static void decode_compressed_position (decode_aprs_t *A, compressed_position_t *pcpos)
 {
+	A->g_was_compressed = 1;
+
 	if (isdigit91(pcpos->y[0]) && isdigit91(pcpos->y[1]) && isdigit91(pcpos->y[2]) && isdigit91(pcpos->y[3]))
 	{
 	  A->g_lat = 90 - ((pcpos->y[0]-33)*91*91*91 + (pcpos->y[1]-33)*91*91 + (pcpos->y[2]-33)*91 + (pcpos->y[3]-33)) / 380926.0;
@@ -3707,7 +3767,6 @@ static void decode_compressed_position (decode_aprs_t *A, compressed_position_t 
 	  A->g_course = (pcpos->c - 33) * 4;
 	  A->g_speed_mph = DW_KNOTS_TO_MPH(pow(1.08, pcpos->s - 33) - 1.0);
 	}
-
 }
 
 
@@ -3725,7 +3784,7 @@ static void decode_compressed_position (decode_aprs_t *A, compressed_position_t 
  *		and decimal minutes (to two decimal places), followed by the 
  *		letter N for north or S for south.
  *		The protocol spec specifies upper case but I've seen lower
- *		case so this will accept either one.
+ *		case so this will accept either one with a complaint.
  *		Latitude degrees are in the range 00 to 90. Latitude minutes 
  *		are expressed as whole minutes and hundredths of a minute, 
  *		separated by a decimal point.
@@ -3733,9 +3792,6 @@ static void decode_compressed_position (decode_aprs_t *A, compressed_position_t 
  *		4903.50N is 49 degrees 3 minutes 30 seconds north.
  *		In generic format examples, the latitude is shown as the 8-character 
  *		string ddmm.hhN (i.e. degrees, minutes and hundredths of a minute north).
- *
- * Bug:		We don't properly deal with position ambiguity where trailing
- *		digits might be replaced by spaces.  We simply treat them like zeros.	
  *
  * Errors:	Return G_UNKNOWN for any type of error.
  *
@@ -3779,8 +3835,6 @@ double get_latitude_8 (char *p, int quiet)
 
 	if (plat->minn[0] >= '0' && plat->minn[0] <= '5')
 	  result += ((plat->minn[0]) - '0') * (10. / 60.);
-	else if (plat->minn[0] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -3791,8 +3845,6 @@ double get_latitude_8 (char *p, int quiet)
 
 	if (isdigit(plat->minn[1]))
 	  result += ((plat->minn[1]) - '0') * (1. / 60.);
-	else if (plat->minn[1] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -3811,8 +3863,6 @@ double get_latitude_8 (char *p, int quiet)
 
 	if (isdigit(plat->hmin[0]))
 	  result += ((plat->hmin[0]) - '0') * (0.1 / 60.);
-	else if (plat->hmin[0] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -3823,8 +3873,6 @@ double get_latitude_8 (char *p, int quiet)
 
 	if (isdigit(plat->hmin[1]))
 	  result += ((plat->hmin[1]) - '0') * (0.01 / 60.);
-	else if (plat->hmin[1] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -3886,9 +3934,6 @@ double get_latitude_8 (char *p, int quiet)
  *		In generic format examples, the longitude is shown as the 9-character 
  *		string dddmm.hhW (i.e. degrees, minutes and hundredths of a minute west).
  *
- * Bug:		We don't properly deal with position ambiguity where trailing
- *		digits might be replaced by spaces.  We simply treat them like zeros.	
- *
  * Errors:	Return G_UNKNOWN for any type of error.
  *
  * Example:	
@@ -3942,8 +3987,6 @@ double get_longitude_9 (char *p, int quiet)
 
 	if (plon->minn[0] >= '0' && plon->minn[0] <= '5')
 	  result += ((plon->minn[0]) - '0') * (10. / 60.);
-	else if (plon->minn[0] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -3954,8 +3997,6 @@ double get_longitude_9 (char *p, int quiet)
 
 	if (isdigit(plon->minn[1]))
 	  result += ((plon->minn[1]) - '0') * (1. / 60.);
-	else if (plon->minn[1] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -3974,8 +4015,6 @@ double get_longitude_9 (char *p, int quiet)
 
 	if (isdigit(plon->hmin[0]))
 	  result += ((plon->hmin[0]) - '0') * (0.1 / 60.);
-	else if (plon->hmin[0] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -3986,8 +4025,6 @@ double get_longitude_9 (char *p, int quiet)
 
 	if (isdigit(plon->hmin[1]))
 	  result += ((plon->hmin[1]) - '0') * (0.01 / 60.);
-	else if (plon->hmin[1] == ' ')
-	  ;
 	else {
 	  if ( ! quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -4514,14 +4551,25 @@ static void substr_se (char *dest, const char *src, int start, int endp1)
  *		http://www.aprs.org/datum.txt
  *
  *			!DAO!			APRS precision and Datum option.
+ *						The normal Position Report and MIC-E
+ *						have resolution of 0.01 arcminute, about
+ *						18.5 meters or 60.8 feet.  !DAO! can add a
+ *						digit or almost two digits of angle resolution.
+ *						Using this would not make sense for a Compressed
+ *						Position Report where latitude resolution is
+ *						about 0.29 m and longitude resolution is about
+ *						0.58 m at the equator, and smaller away from the
+ *						equator.
  *
  *		Protocol reference, end of chapter 6.
  *
  *			/A=123456		Altitude
- *			/A=-12345		Enhancement - There are many places on the earth's
- *						surface but the APRS spec has no provision for negative
- *						numbers.  I propose having 5 digits for a consistent
- *						field width.  6 would be excessive.
+ *			/A=-12345		Enhancement - There are many dry places on the earth's
+ *						surface below sea level, such as the shore of the Dead Sea,
+ *						roughly 1410-1450 ft below sea level.
+ *						/A=... was originally defined for only positive numbers.
+ *						I propose having 5 digits for a consistent field width.
+ *						Minus and 6 digits would be excessive.
  *
  * What can appear in a comment?
  *
@@ -4536,7 +4584,7 @@ static void substr_se (char *dest, const char *src, int start, int endp1)
  *		specification.
  *
  *		The base 91 telemetry format (http://he.fi/doc/aprs-base91-comment-telemetry.txt ),
- *		which is not part of the APRS spec, uses the | character in the comment to delimit encoded
+ *		which was not part of the original APRS spec, uses the | character in the comment to delimit encoded
  *		telemetry data.   This would be in violation of the original spec.
  *
  *		UTF-8 (https://en.wikipedia.org/wiki/UTF-8 ) is allowed for the free form text in
@@ -4925,14 +4973,14 @@ static void process_comment (decode_aprs_t *A, char *pstart, int clen)
 
 
 /*
- * Latitude and Longitude in the form DD MM.HH has a resolution of about 60 feet.
+ * Latitude and Longitude in the form DD MM.HH has a resolution of about 18.5 meters or 60.8 feet.
  * The !DAO! option allows another digit or almost two for greater resolution.
  *
  * This would not make sense to use this with a compressed location which
  * already has much greater resolution.
  *
  * It surprised me to see this in a MIC-E message.
- * MIC-E has resolution of .01 minute so it would make sense to have it as an option.
+ * MIC-E also has resolution of .01 minute so it would make sense to have it as an option.
  * We also find an example in  http://www.aprs.org/aprs12/mic-e-examples.txt
  *	'abc123R/'123}FFF.FFFMHztext.../A=123456...!DAO! Mv
  */
@@ -4945,6 +4993,17 @@ static void process_comment (decode_aprs_t *A, char *pstart, int clen)
 	  int o = A->g_comment[match[0].rm_so+3];
 
 	  //dw_printf("DAO start=%d, end=%d\n", (int)(match[0].rm_so), (int)(match[0].rm_eo));
+
+	  if (A->g_ambiguity > 0) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Combining !DAO! with position Ambiguity does not make sense.\n");
+	  }
+
+	  if (A->g_was_compressed) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Combining !DAO! with a Compressed position does not make sense\n");
+	    dw_printf("because the Compressed position already has greater resolution.\n");
+	  }
 
 
 /*
