@@ -1019,7 +1019,7 @@ static void aprs_ll_pos (decode_aprs_t *A, unsigned char *info, int ilen)
 /*
 Here is an interesting case.
 The protocol spec states that a position report with symbol _ is a special case
-and the information part must contain wxnow.txt format weather data.
+and the information part must contain weather data.
 But, here we see it being generated like a normal position report.
 
 N8VIM>BEACON,AB1OC-10*,WIDE2-1:!4240.85N/07133.99W_PHG72604/ Pepperell, MA. WX. 442.9+ PL100<0x0d>
@@ -1373,7 +1373,6 @@ static void aprs_raw_nmea (decode_aprs_t *A, unsigned char *info, int ilen)
  *
  *
  *
- * FIXME:	Inform user about ambiguity.
  * Bugs:	Doesn't handle ambiguous position.  "space" treated as zero.
  *		Invalid data results in a message but latitude is not set to unknown.
  *
@@ -3119,6 +3118,11 @@ static void aprs_positionless_weather_report (decode_aprs_t *A, unsigned char *i
  *		http://aprs.org/aprs12/weather-new.txt   (originally - page has disappeared!)
  *		https://www.aprs.org/aprs12/weather-new.txt    (now here)
  *
+ *		CWOP FAQ #7
+ *		http://www.wxqa.com/faq.html
+ *
+ *		https://n4llz.com/guides/aprs-weather-stations
+ *
  * Examples:
  *	
  *	_10090556c220s004g005t077r000p000P000h50b09900wRSW
@@ -3145,9 +3149,18 @@ static int getwdata (char **wpp, char ch, int dlen, float *val)
 
 	if (**wpp != ch) {
 	  /* Not specified element identifier. */
+	  /* Continue and try the next. */
 	  return (0);	
 	}
 	
+	// Don't run off end of line.
+
+	if (strlen(*wpp) - 1 < dlen) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf("Line is too short to obtain %d characters after '%c'.\n", dlen, ch);
+	  return (0);
+	}
+
 	if (strncmp((*wpp)+1, "......", dlen) == 0 || strncmp((*wpp)+1, "      ", dlen) == 0) {
 	  /* Field present, unknown value */
 	  *wpp += 1 + dlen;
@@ -3155,9 +3168,12 @@ static int getwdata (char **wpp, char ch, int dlen, float *val)
 	}
 
 	/* Data field can contain digits, decimal point, leading negative. */
+	/* This doesn't do strict checking for all the different possibilities. */
 
 	for (i=1; i<=dlen; i++) {
-	  if ( ! isdigit((*wpp)[i]) && (*wpp)[i] != '.' && (*wpp)[i] != '-' ) {
+	  if ( ! isdigit((*wpp)[i]) && (*wpp)[i] != '.' && (*wpp)[i] != '-' && (*wpp)[i] != '+' ) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Found invalid character '%c' in the '%c' field.\n", (*wpp)[i], ch);
 	    return(0);
 	  }
 	} 
@@ -3178,25 +3194,31 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	float fval;
 	char *wp = wdata;
 	int keep_going;
-
+	int complete_fmt = 0;		// Do we have "Complete" format with dir/spd at beginning?
 	
 	if (wp[3] == '/')
 	{
+	  complete_fmt = 1;
 	  if (sscanf (wp, "%3d", &n) > 0)
 	  {
 	    // Data Extension format.
-	    // Fine point:  Officially, should be values of 001-360.
-	    // "000" or "..." or "   " means unknown. 
-	    // In practice we see do see "000" here.
+	    // Fine point:  For Position Report, values should be 001-360 with
+	    // "000" or "..." or "   " indicating unknown. 360 is for north.
+	    // I didn't notice anything like that for Weather Report and
+	    // in practice we see do see "000" here.
 	    A->g_course = n;
 	  }
 	  if (sscanf (wp+4, "%3d", &n) > 0)
 	  {
-	    A->g_speed_mph = DW_KNOTS_TO_MPH(n);  /* yes, in knots */
+	    A->g_speed_mph = n;	// Nobody ever said APRS was consistent.
+				// For a Position Report, it is knots so we need to convert to our internal unit.
+				// For Complete Weather Report, it is already in mph.  No conversion.
 	  }
 	  wp += 7;
 	}
 	else if ( A->g_speed_mph == G_UNKNOWN) {
+
+	  // When there is no dir/spd, we expect c...s...
 
 	  if ( ! getwdata (&wp, 'c', 3, &A->g_course)) {
 	    if ( ! A->g_quiet) {
@@ -3217,7 +3239,7 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 
 	if (A->g_speed_mph != G_UNKNOWN) {
 
-	  snprintf (A->g_weather, sizeof(A->g_weather), "wind %.1f mph", A->g_speed_mph);
+	  snprintf (A->g_weather, sizeof(A->g_weather), "wind %.0f mph", A->g_speed_mph);
 	  if (A->g_course != G_UNKNOWN) {
 	    char ctemp[40];
 	    snprintf (ctemp, sizeof(ctemp), ", direction %.0f", A->g_course);
@@ -3264,7 +3286,7 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	}
 
 /*
- * Now pick out other optional fields in any order.
+ * Now pick out other optional fields in any order, after the mandatory [c s] g t.
  */
 	keep_going = 1;
 	while (keep_going) {
@@ -3314,6 +3336,7 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 
 	/* b = barometric presure (tenths millibars / tenths of hPascal)  */
 	/* Here, display as inches of mercury. */
+	/* Consider metric as well?  We didn't do it for degrees F or inches. */
 
 	    if (fval != G_UNKNOWN) {
 	      char ctemp[40];
@@ -3342,12 +3365,14 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	      strlcat (A->g_weather, ctemp, sizeof(A->g_weather));
 	    }
 	  }
-	  else if (getwdata (&wp, 's', 3, &fval)) {	
+	  else if (complete_fmt && getwdata (&wp, 's', 3, &fval)) {
 
 	/* s = Snowfall in last 24 hours, inches  */
 	/* Data can have decimal point so we don't have to worry about scaling. */
-	/* 's' is also used by wind speed but that must be in a fixed */
-	/* position in the message so there is no confusion. */
+	/* 's' has two meanings which is real confusing. */
+	/* In the Complete format, wind speed is in dir/spd, so 's' is available for snow. */
+	/* In positionless format (not recommended) 's' is wind speed and snow measurement is not available. */
+	/* They could have made this upper case 'S' and avoided the confusion. */
 	
 	    if (fval != G_UNKNOWN) {
 	      char ctemp[40];
@@ -3357,7 +3382,7 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	  }
 	  else if (getwdata (&wp, 's', 3, &fval)) {	
 
-	/* # = Raw rain counter  */
+	/* # = Raw rain counter, device specific units, not recommended. */
 	
 	    if (fval != G_UNKNOWN) {
 	      char ctemp[40];
@@ -3374,18 +3399,25 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 		12 microsieverts/hr. Or 456 is 45 * 10^6 nanosieverts/hr or 45
 		millisieverts/hr.  One bananna generates about .1 uSieverts/hr,
 		a Brazil nut .4 uS/hr. */
-
-// TODO: decode this properly
 	
 	    if (fval != G_UNKNOWN) {
-	      char ctemp[40];
-	      snprintf (ctemp, sizeof(ctemp), ", nuclear Radiation %.f", fval);
+	      int m = (int)fval / 10;
+	      int e = (int)fval % 10;
+	      float ns = m * pow(10,e);
+	      char ctemp[64];
+	      // Make it look nicer for big numbers.
+	      if (ns >= 10e6) {
+	        snprintf (ctemp, sizeof(ctemp), ", nuclear Radiation %.0f millisieverts/hr", ns * 1e-6);
+	      }
+	      else if (ns >= 10e3) {
+	        snprintf (ctemp, sizeof(ctemp), ", nuclear Radiation %.0f microsieverts/hr", ns * 1e-3);
+	      }
+	      else {
+	        snprintf (ctemp, sizeof(ctemp), ", nuclear Radiation %.0f nanosieverts/hr", ns);
+	      }
 	      strlcat (A->g_weather, ctemp, sizeof(A->g_weather));
 	    }
 	  }
-
-// TODO: add new flood level, battery voltage, etc.
-// https://www.aprs.org/aprs12/watergage.txt
 
 	  else if (getwdata (&wp, 'F', 4, &fval)) {
 
@@ -3413,24 +3445,42 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	    }
 	  }
 
-	  // else if ... Z
+	  else if (getwdata (&wp, 'T', 3, &fval)) {
 
-	    /* Zxx = Device type -- Inconsistent with all others: Two alpha[numeric?] characters */
+	    /* WBGT which is a heat-stress index designed for real-world exposure. */
+	    /* https://en.wikipedia.org/wiki/Wet-bulb_globe_temperature */
+
+	    if (fval != G_UNKNOWN) {
+	      char ctemp[40];
+	      snprintf (ctemp, sizeof(ctemp), ", WBGT %.0f", fval);
+	      strlcat (A->g_weather, ctemp, sizeof(A->g_weather));
+	    }
+	  }
+
+	  // else if Z
+
+	    /* Zxx = Device type -- What is meaning of xx? */
 
 	  else {
+	    // Stop at end or if we see something not recognized.
 	    keep_going = 0;
 	  }
 	}
 
 /*
- * We should be left over with:
+ * We should be left over with optional:
  * - one character for software.
  * - two to four characters for weather station type.
  * Examples: tU2k, wRSW
  *
- * But few people follow the protocol spec here.  Instead more often we see things like:
+ * But few people follow the protocol spec here.
+ * Instead we often see a more general comment such as:
  *  sunny/WX
  *  / {UIV32N}
+ *
+ * As long as they put a space, /, or something other than a letter or # between
+ * the data and comment, it's cool.  It would be bad to ram the comment right up to
+ * end of data and for the first comment character to be one of the recognized codes.
  */
 
 	strlcat (A->g_weather, ", \"", sizeof(A->g_weather));
@@ -3482,6 +3532,10 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
  *		The example shown in the APRS protocol spec has a couple "----"
  *		fields in the $ULTW message.  This should be rewritten to handle
  *		each field separately to deal with missing pieces.
+ *
+ * Obsolete:	This format is not recommended.
+ *		Applications should not be expected to understand all of
+ *		the different proprietary formats.
  *
  *------------------------------------------------------------------*/
 
@@ -3763,9 +3817,15 @@ static void decode_compressed_position (decode_aprs_t *A, compressed_position_t 
 	}
 	else if (pcpos->c >= '!' && pcpos->c <= 'z')
 	{
-	  /* For a weather station, this is wind information. */
 	  A->g_course = (pcpos->c - 33) * 4;
-	  A->g_speed_mph = DW_KNOTS_TO_MPH(pow(1.08, pcpos->s - 33) - 1.0);
+	  /* For a weather report, this is wind speed, already in mph. */
+	  /* For a position report, this is knots which must be converted to our internal unit. */
+	  if (A->g_symbol_code == '_') {
+	    A->g_speed_mph = pow(1.08, pcpos->s - 33) - 1.0;
+	  }
+	  else {
+	    A->g_speed_mph = DW_KNOTS_TO_MPH(pow(1.08, pcpos->s - 33) - 1.0);
+	  }
 	}
 }
 
