@@ -5277,6 +5277,174 @@ static void process_comment (decode_aprs_t *A, char *pstart, int clen)
 /* end process_comment */
 
 
+/*------------------------------------------------------------------
+ *
+ * Name:        main
+ *
+ * Purpose:     Quick unit test for decoding of APRS packets.
+ *		This is part of the automated unit tests.
+ *
+ * Description:	Just a quick sanity check for catastrophic failure.
+ *		Needs a lot more examples.
+ *
+ *----------------------------------------------------------------*/
+
+#if DEC_TEST
+
+static void dectest (char *test_in, decode_aprs_t *A)
+{
+	text_color_set(DW_COLOR_INFO);
+	dw_printf ("\n");
+	dw_printf ("%s\n", test_in);
+	dw_printf ("\n");
+
+	packet_t pp = ax25_from_text(test_in, 1);
+	if (pp != NULL) {
+	  decode_aprs (A, pp, 0, NULL);		// Extract information into structure.
+	  decode_aprs_print (A);		// Now print it in human readable format.
+	  ax25_delete (pp);
+	}
+	else {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf("ERROR - Could not parse monitoring format input!\n\n");
+	}
+
+	// For anything before the next time this is called.
+	text_color_set(DW_COLOR_ERROR);
+}
+
+// Is latitude or longitude close enough?
+// With DAO we should have resolution down to 0.00000167 degree.
+// Compressed location is a little different.
+#define almosteq(x,y) (abs((x)-(y)) <= 0.000002)
+
+// Report error.
+#define nogood {dw_printf("ERROR!  line %d\n", __LINE__); errors++;}
+
+int main (int argc, char *argv[])
+{
+	decode_aprs_t A;
+	int errors = 0;
+
+	deviceid_init ();
+
+/***********  Position Report  ***********/
+
+	dectest ("A>B:!4903.50N/07201.75W-Test /A=001234", &A);
+	if ( ! almosteq(A.g_lat, 49 + 3.50/60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 1.75/60))) nogood
+	if (A.g_altitude_ft != 1234) nogood
+	if (strcmp(A.g_comment, "Test ") != 0) nogood
+
+
+	dectest ("A>B:/092345z4903.50N/07201.75W>Test1234", &A);
+	if ( ! almosteq(A.g_lat, 49 + 3.50/60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 1.75/60))) nogood
+	if (strcmp(A.g_comment, "Test1234") != 0) nogood
+
+
+	dectest ("A>B:=4903.50N/07201.75W#PHG5132", &A);
+	if ( ! almosteq(A.g_lat, 49 + 3.50/60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 1.75/60))) nogood
+	if (A.g_power != 25) nogood
+	if (A.g_height_ft != 20) nogood
+	if (A.g_gain != 3) nogood
+
+	// Need more examples for amgibuity, freqency, DAO, ...
+
+
+/***********  Compressed Position Report  ***********/
+
+	dectest ("A>B:=/%L!!<*e7> sT", &A);
+	if ( ! almosteq(A.g_lat, 81 + 9.1304/60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 45.0002/60))) nogood
+	if (A.g_altitude_ft != G_UNKNOWN) nogood
+	if (A.g_speed_mph != G_UNKNOWN) nogood
+
+
+	dectest ("A>B:=/%L!!<*e7>7P[", &A);
+	if ( ! almosteq(A.g_lat, 81 + 9.1304/60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 45.0002/60))) nogood
+	if (A.g_course != 88) nogood
+	if (A.g_speed_mph < 41 || A.g_speed_mph > 43) nogood
+
+
+	dectest ("A>B:@092345z/5L!!<*e7>{?!", &A);
+	if ( ! almosteq(A.g_lat, 49 + 30./60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 45.0002/60))) nogood
+	if (A.g_range < 20 || A.g_range > 20.2) nogood
+
+
+/***********  MIC-E Position Report  ***********/
+
+	// Two partial examples from the spec.
+	dectest ("A>S32U6T:`(_fn\"Oj/", &A);
+	if ( ! almosteq(A.g_lat, 33 + 25.64/60)) nogood
+	if ( ! almosteq(A.g_lon, -(12 + 7.74/60))) nogood
+	if (A.g_symbol_table != '/') nogood
+	if (A.g_symbol_code != 'j') nogood
+	if (A.g_speed_mph < 22 || A.g_speed_mph > 24) nogood
+	if (A.g_course != 251) nogood
+
+
+	dectest ("N83MZ>T2TQ5U,WA1PLE-4*:`c.l+@&'/'\"G:} KJ6TMS|!:&0'p|!w#f!|3", &A);
+	if ( ! almosteq(A.g_lat, 42 + 41.5502/60)) nogood
+	if ( ! almosteq(A.g_lon, -(71 + 18.8076/60))) nogood
+	if (A.g_symbol_table != '/') nogood
+	if (A.g_symbol_code != '\'') nogood
+	if (A.g_speed_mph < 175 || A.g_speed_mph > 177) nogood
+	if (A.g_course != 210) nogood
+	if (A.g_altitude_ft < 5786 || A.g_altitude_ft > 5788) nogood
+	if (strcmp(A.g_comment, " KJ6TMS") != 0) nogood
+
+
+/***********  Object Report  ***********/
+
+	dectest ("A>B:;LEADER   *092345z4903.50N/07201.75W>088/036", &A);
+	if (strcmp(A.g_name, "LEADER") != 0) nogood
+	if ( ! almosteq(A.g_lat, 49 + 3.50/60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 1.75/60))) nogood
+	if (A.g_speed_mph < 40 || A.g_speed_mph > 42) nogood
+	if (A.g_course != 88) nogood
+
+
+	dectest ("A>B:;LEADER   *092345z/5L!!<*e7>7P[", &A);
+	if (strcmp(A.g_name, "LEADER") != 0) nogood
+	if ( ! almosteq(A.g_lat, 49 + 30./60)) nogood
+	if ( ! almosteq(A.g_lon, -(72 + 45./60))) nogood
+	if (A.g_speed_mph < 40 || A.g_speed_mph > 42) nogood
+	if (A.g_course != 88) nogood
+
+
+/***********  Weather  ***********/
+
+	// Would need to break out field values to check individually.
+
+/***********  Telemetry  ***********/
+
+	// Already have a separate telemetry unit test: tlmtest
+
+
+/***********  Test Result  ***********/
+
+	if (errors != 0) {
+	  text_color_set (DW_COLOR_ERROR);
+	  dw_printf ("\n\nDecode APRS test FAILED with %d errors.\n", errors);
+	  text_color_set (DW_COLOR_INFO);
+	  exit (EXIT_FAILURE);
+	}
+
+	text_color_set (DW_COLOR_REC);
+	dw_printf ("\n\nDecode APRS test PASSED with no errors.\n");
+	text_color_set (DW_COLOR_INFO);
+	exit (EXIT_SUCCESS);
+
+}  /* end main */
+
+#endif		/* unit test */
+
+
+
 
 
 

@@ -340,6 +340,43 @@ target_link_libraries(enctest
   )
 
 
+# Unit test for decoding various packet types.
+list(APPEND dectest_SOURCES
+  ${CUSTOM_SRC_DIR}/decode_aprs.c
+  ${CUSTOM_SRC_DIR}/ax25_pad.c
+  ${CUSTOM_SRC_DIR}/fcs_calc.c
+  ${CUSTOM_SRC_DIR}/mheard.c
+  ${CUSTOM_SRC_DIR}/pfilter.c
+  ${CUSTOM_SRC_DIR}/telemetry.c
+  ${CUSTOM_SRC_DIR}/decode_aprs.c
+  ${CUSTOM_SRC_DIR}/deviceid.c
+  ${CUSTOM_SRC_DIR}/dwgpsnmea.c
+  ${CUSTOM_SRC_DIR}/dwgps.c
+  #${CUSTOM_SRC_DIR}/dwgpsd.c
+  ${CUSTOM_SRC_DIR}/serial_port.c
+  ${CUSTOM_SRC_DIR}/textcolor.c
+  ${CUSTOM_SRC_DIR}/dtime_now.c
+  ${CUSTOM_SRC_DIR}/latlong.c
+  ${CUSTOM_SRC_DIR}/tt_text.c
+  ${CUSTOM_SRC_DIR}/ais.c
+  ${CUSTOM_SRC_DIR}/symbols.c
+  ${CUSTOM_SRC_DIR}/textcolor.c
+  )
+
+add_executable(dectest
+  ${dectest_SOURCES}
+  )
+
+set_target_properties(dectest
+  PROPERTIES COMPILE_FLAGS "-DDEC_TEST -DUSE_REGEX_STATIC"
+  )
+
+target_link_libraries(dectest
+  ${MISC_LIBRARIES}
+  ${REGEX_LIBRARIES}
+  )
+
+
 # Unit test for KISS encapsulation.
 list(APPEND kisstest_SOURCES
   ${CUSTOM_SRC_DIR}/kiss_frame.c
@@ -490,6 +527,7 @@ add_test(pftest pftest)
 add_test(tlmtest tlmtest)
 add_test(lltest lltest)
 add_test(enctest enctest)
+add_test(dectest dectest)
 add_test(kisstest kisstest)
 add_test(pad2test pad2test)
 add_test(xidtest xidtest)
