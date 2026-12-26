@@ -119,8 +119,8 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix);
 static void aprs_ultimeter (decode_aprs_t *A, char *, int);
 static void decode_position (decode_aprs_t *A, position_t *ppos);
 static void decode_compressed_position (decode_aprs_t *A, compressed_position_t *ppos);
-static double get_latitude_8 (char *p, int quiet);
-static double get_longitude_9 (char *p, int quiet);
+static double get_latitude_8 (decode_aprs_t *A, char *p);
+static double get_longitude_9 (decode_aprs_t *A, char *p);
 static time_t get_timestamp (decode_aprs_t *A, char *p);
 static int get_maidenhead (decode_aprs_t *A, char *p);
 static int data_extension_comment (decode_aprs_t *A, char *pdext);
@@ -1368,14 +1368,6 @@ static void aprs_raw_nmea (decode_aprs_t *A, unsigned char *info, int ilen)
  *		`      c@&     l#.   -/     `        "5,}    146.685MHz T100 -060     ..............  _%       <0x0d>
  *		mic-e  long.    cs   sym    prefix   alt     frequency-specification     comment     suffix   must-ignore
  *		                                                                                    FTM-400DR
- *---------------
- *
- *
- *
- *
- * Bugs:	Doesn't handle ambiguous position.  "space" treated as zero.
- *		Invalid data results in a message but latitude is not set to unknown.
- *
  *------------------------------------------------------------------*/
 
 /* a few test cases
@@ -1438,39 +1430,38 @@ MIC-E, JEEP, In Service
 
 */
 
-static int mic_e_digit (decode_aprs_t *A, char c, int mask, int *std_msg, int *cust_msg)
+static int mic_e_digit (decode_aprs_t *A, char c, int mask, int *std_status, int *cust_status)
 {
 
  	if (c >= '0' && c <= '9') {
-	  return (c - '0');
+	  return (c);
 	}
 
 	if (c >= 'A' && c <= 'J') {
-	  *cust_msg |= mask;
-	  return (c - 'A');
+	  *cust_status |= mask;
+	  return (c - 'A' + '0');
 	}
 
 	if (c >= 'P' && c <= 'Y') {
-	  *std_msg |= mask;
-	  return (c - 'P');
+	  *std_status |= mask;
+	  return (c - 'P' + '0');
 	}
 
-	/* K, L, Z should be converted to space. */
-	/* others are invalid. */
-	/* But caller expects only values 0 - 9. */
+	/* K, L, Z are converted to space to represent ambiguity. */
+	/* Others are invalid. */
 
 	if (c == 'K') {
-	  *cust_msg |= mask;
-	  return (0);
+	  *cust_status |= mask;
+	  return (' ');
 	}
 
 	if (c == 'L') {
-	  return (0);
+	  return (' ');
 	}
 
 	if (c == 'Z') {
-	  *std_msg |= mask;
-	  return (0);
+	  *std_status |= mask;
+	  return (' ');
 	}
 
 	if ( ! A->g_quiet) {
@@ -1478,7 +1469,7 @@ static int mic_e_digit (decode_aprs_t *A, char c, int mask, int *std_msg, int *c
 	  dw_printf("Invalid character \"%c\" in MIC-E destination/latitude.\n", c);
 	}
 
-	return (0);
+	return ('0');
 }
 
 
@@ -1496,8 +1487,8 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 	int ch;
 	int n;
 	int offset;
-	int std_msg = 0;
-	int cust_msg = 0;
+	int std_status = 0;
+	int cust_status = 0;
 	const char *std_text[8] = {"Emergency", "Priority", "Special", "Committed", "Returning", "In Service", "En Route", "Off Duty" };
 	const char *cust_text[8] = {"Emergency", "Custom-6", "Custom-5", "Custom-4", "Custom-3", "Custom-2", "Custom-1", "Custom-0" }; 
 
@@ -1519,46 +1510,59 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 
 	ax25_get_addr_with_ssid (pp, AX25_DESTINATION, dest);
 
-	A->g_lat = mic_e_digit(A, dest[0], 4, &std_msg, &cust_msg) * 10 + 
-		mic_e_digit(A, dest[1], 2, &std_msg, &cust_msg) +
-		(mic_e_digit(A, dest[2], 1, &std_msg, &cust_msg) * 1000 + 
-		 mic_e_digit(A, dest[3], 0, &std_msg, &cust_msg) * 100 + 
-		 mic_e_digit(A, dest[4], 0, &std_msg, &cust_msg) * 10 + 
-		 mic_e_digit(A, dest[5], 0, &std_msg, &cust_msg)) / 6000.0;
+/* Convert to human readable digits with possible trailing spaces. */
+/* This allows use of common code for position ambiguity. */
 
+	char lat_str[12];	// ddmm.hhN
+
+	lat_str[0] = mic_e_digit(A, dest[0], 4, &std_status, &cust_status);
+	lat_str[1] = mic_e_digit(A, dest[1], 2, &std_status, &cust_status);
+	lat_str[2] = mic_e_digit(A, dest[2], 1, &std_status, &cust_status); 
+	lat_str[3] = mic_e_digit(A, dest[3], 0, &std_status, &cust_status);
+	lat_str[4] = '.';
+	lat_str[5] = mic_e_digit(A, dest[4], 0, &std_status, &cust_status); 
+	lat_str[6] = mic_e_digit(A, dest[5], 0, &std_status, &cust_status);
+	lat_str[7] = '?';
+	lat_str[8] = '\0';
 
 /* 4th character of destination indicates north / south. */
 
-	if ((dest[3] >= '0' && dest[3] <= '9') || dest[3] == 'L') {
-	  /* South */
-	  A->g_lat = ( - A->g_lat);
+	if ((dest[3] >= '0' && dest[3] <= '9') || dest[3] == 'L') {	// South
+	  lat_str[7] = 'S';
 	}
-	else if (dest[3] >= 'P' && dest[3] <= 'Z') 
-	{
-	  /* North */
+	else if (dest[3] >= 'P' && dest[3] <= 'Z') {			// North
+	  lat_str[7] = 'N';
 	}
-	else 
-	{
+	else {
 	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid MIC-E N/S encoding in 4th character of destination.\n");	  
 	  }
 	}
 
+	A->g_lat = get_latitude_8 (A, lat_str);
 
-/* Longitude is mostly packed into 3 bytes of message but */
-/* has a couple bits of information in the destination. */
+/* It is an error to mix standard and custom status. */
 
-	if ((dest[4] >= '0' && dest[4] <= '9') || dest[4] == 'L') 
-	{
+	if (std_status != 0 && cust_status != 0 && ! A->g_quiet) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf("Invalid MIC-E status encoding: mixed standard and custom.\n");	  
+	}
+
+/* Longitude is mostly packed into 3 bytes of Information field but */
+/* has a couple bits of information in the Destination field. */
+/* We will first construct a string of digits so ambiguity can be applied. */
+
+	char lon_str[12];	// dddmm.hhW
+	strlcpy (lon_str, "00000.00?", sizeof(lon_str));
+
+	if ((dest[4] >= '0' && dest[4] <= '9') || dest[4] == 'L') {
 	  offset = 0;
 	}
-	else if (dest[4] >= 'P' && dest[4] <= 'Z') 
-	{
+	else if (dest[4] >= 'P' && dest[4] <= 'Z') {
 	  offset = 1;
 	}
-	else 
-	{
+	else {
 	  offset = 0;
 	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
@@ -1573,33 +1577,30 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 /* Not quite that simple :-( */
 
 	ch = p->lon[0];
+	int deg = 0;
 
-	if (offset && ch >= 118 && ch <= 127) 
-	{
-	    A->g_lon = ch - 118;			/* 0 - 9 degrees */
+	if (offset && ch >= 118 && ch <= 127) {		/* 0 - 9 degrees */
+	    deg = ch - 118;
 	}
-	else if ( ! offset && ch >= 38 && ch <= 127)
-	{
-	    A->g_lon = (ch - 38) + 10;		/* 10 - 99 degrees */
+	else if ( ! offset && ch >= 38 && ch <= 127) {	/* 10 - 99 degrees */		
+	    deg = (ch - 38) + 10;
 	}
-	else if (offset && ch >= 108 && ch <= 117)
-	{
-	    A->g_lon = (ch - 108) + 100;		/* 100 - 109 degrees */
+	else if (offset && ch >= 108 && ch <= 117) {	/* 100 - 109 degrees */
+	    deg = (ch - 108) + 100;
 	}
-	else if (offset && ch >= 38 && ch <= 107)
-	{
-	    A->g_lon = (ch - 38) + 110;		/* 110 - 179 degrees */
+	else if (offset && ch >= 38 && ch <= 107) {	/* 110 - 179 degrees */		
+	    deg = (ch - 38) + 110;
 	}
-	else 
-	{
-	   A->g_lon = G_UNKNOWN;
-	   if ( ! A->g_quiet) {
-	     text_color_set(DW_COLOR_ERROR);
-	     dw_printf("Invalid character 0x%02x for MIC-E Longitude Degrees.\n", ch);
-	   }
+	else if ( ! A->g_quiet) {
+	   text_color_set(DW_COLOR_ERROR);
+	   dw_printf("Invalid character 0x%02x for MIC-E Longitude Degrees.\n", ch);
 	}
 
-/* Second character of information field is A->g_longitude minutes. */
+	lon_str[2] = deg % 10 + '0';  deg = deg / 10;
+	lon_str[1] = deg % 10 + '0';  deg = deg / 10;
+	lon_str[0] = deg + '0';
+	
+/* Second character of information field is longitude minutes. */
 /* These are all printable characters. */
 
 /* 
@@ -1615,48 +1616,46 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
  * This was direct over the air with no opportunity for a digipeater
  * or anything else to corrupt the packet.
  */
+	int mm = 0;
 
-	if (A->g_lon != G_UNKNOWN) 
-	{
-	  ch = p->lon[1];
+	ch = p->lon[1];
 
-	  if (ch >= 88 && ch <= 97)
-	  {
-	    A->g_lon += (ch - 88) / 60.0;	/* 0 - 9 minutes*/
-	  }
-	  else if (ch >= 38 && ch <= 87)
-	  {
-    	    A->g_lon += ((ch - 38) + 10) / 60.0;	/* 10 - 59 minutes */
-	  }
-	  else {
-	    A->g_lon = G_UNKNOWN;
-	    if ( ! A->g_quiet) {
-	      text_color_set(DW_COLOR_ERROR);
-	      dw_printf("Invalid character 0x%02x for MIC-E Longitude Minutes.\n", ch);
-	    }
-	  }
+	if (ch >= 88 && ch <= 97) {		/* 0 - 9 minutes*/
+	  mm = ch - 88;	
+	}
+	else if (ch >= 38 && ch <= 87) {	/* 10 - 59 minutes */
+	  mm = (ch - 38) + 10;
+	}
+	else if ( ! A->g_quiet) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf("Invalid character 0x%02x for MIC-E Longitude Minutes.\n", ch);
+	}
+
+	lon_str[4] = mm % 10 + '0';  mm = mm / 10;
+	lon_str[3] = mm + '0';
 
 /* Third character of information field is longitude hundredths of minutes. */
 /* There are 100 possible values, from 0 to 99. */
 /* Note that the range includes 4 unprintable control characters and DEL. */
 
-	  if (A->g_lon != G_UNKNOWN) 
-	  {
-	    ch = p->lon[2];
+	int hh = 0;
 
-	    if (ch >= 28 && ch <= 127) 
-	    {
-	      A->g_lon += ((ch - 28) + 0) / 6000.0;	/* 0 - 99 hundredths of minutes*/
-	    }
-	    else {
-	      A->g_lon = G_UNKNOWN;
-	      if ( ! A->g_quiet) { 
-	        text_color_set(DW_COLOR_ERROR);
-	        dw_printf("Invalid character 0x%02x for MIC-E Longitude hundredths of Minutes.\n", ch);
-	      }
-	    }
-	  }
+	ch = p->lon[2];
+
+	if (ch >= 28 && ch <= 127) {
+	  hh = ch - 28;
 	}
+	else if ( ! A->g_quiet) { 
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf("Invalid character 0x%02x for MIC-E Longitude hundredths of Minutes.\n", ch);
+	}
+
+	lon_str[5] = '.';
+	lon_str[7] = hh % 10 + '0';  hh = hh / 10;
+	lon_str[6] = hh + '0';
+	lon_str[8] = '?';
+	lon_str[9] = '\0';
+
 
 /* 6th character of destination indicates east / west. */
 
@@ -1669,25 +1668,20 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
  * N 44 27.5000, E 069 42.8300, 76 MPH, course 196, alt 282 ft
  */
 
-	if ((dest[5] >= '0' && dest[5] <= '9') || dest[5] == 'L') {
-	  /* East */
+	if ((dest[5] >= '0' && dest[5] <= '9') || dest[5] == 'L') {	/* East */
+	  lon_str[8] = 'E';
 	}
-	else if (dest[5] >= 'P' && dest[5] <= 'Z') 
-	{
-	  /* West */
-	  if (A->g_lon != G_UNKNOWN) {
-	    A->g_lon = ( - A->g_lon);
-	  }
+	else if (dest[5] >= 'P' && dest[5] <= 'Z') {			/* West */
+	  lon_str[8] = 'W';
 	}
-	else 
-	{
-	  if ( ! A->g_quiet) {
-	    text_color_set(DW_COLOR_ERROR);
-	    dw_printf("Invalid MIC-E E/W encoding in 6th character of destination.\n");	  
-	  }
+	else if ( ! A->g_quiet) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf("Invalid MIC-E E/W encoding in 6th character of destination.\n");	  
 	}
 
-/* Symbol table and codes like everyone else. */
+	A->g_lon = get_longitude_9 (A, lon_str);
+
+/* Symbol table and symbol code like everyone else. */
 
 	A->g_symbol_table = p->sym_table_id;
 	A->g_symbol_code = p->symbol_code;
@@ -1702,19 +1696,19 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 	  A->g_symbol_table = '/';
 	}
 
-/* Message type from two 3-bit codes. */
+/* Status type from two 3-bit codes. */
 
-	if (std_msg == 0 && cust_msg == 0) {
+	if (std_status == 0 && cust_status == 0) {
 	  strlcpy (A->g_mic_e_status, "Emergency", sizeof(A->g_mic_e_status));
 	}
-	else if (std_msg == 0 && cust_msg != 0) {
-	  strlcpy (A->g_mic_e_status, cust_text[cust_msg], sizeof(A->g_mic_e_status));
+	else if (std_status == 0 && cust_status != 0) {
+	  strlcpy (A->g_mic_e_status, cust_text[cust_status], sizeof(A->g_mic_e_status));
 	}
-	else if (std_msg != 0 && cust_msg == 0) {
-	  strlcpy (A->g_mic_e_status, std_text[std_msg], sizeof(A->g_mic_e_status));
+	else if (std_status != 0 && cust_status == 0) {
+	  strlcpy (A->g_mic_e_status, std_text[std_status], sizeof(A->g_mic_e_status));
 	}
 	else {
-	  strlcpy (A->g_mic_e_status, "Unknown MIC-E Message Type", sizeof(A->g_mic_e_status));
+	  strlcpy (A->g_mic_e_status, "Unknown MIC-E Status Type", sizeof(A->g_mic_e_status));
 	}
 
 /* Speed and course from next 3 bytes. */
@@ -3649,7 +3643,7 @@ static void aprs_ultimeter (decode_aprs_t *A, char *info, int ilen)
  *
  * Function:	decode_position
  *
- * Purpose:	Decode the position & symbol information common to many message formats.
+ * Purpose:	Decode the position & symbol information common to many packet formats.
  *
  * Inputs:	ppos 	- Pointer to position & symbol fields.
  *
@@ -3680,38 +3674,12 @@ static void aprs_ultimeter (decode_aprs_t *A, char *info, int ilen)
  *		represent the position to the nearest minute. That is, the hundredths of minutes
  *		of latitude and longitude may take any value in the range 00-99.
  *
- * TODO:	Is position ambiguity possible for compressed position and MIC-E?
- *
  *------------------------------------------------------------------*/
 
 static void decode_position (decode_aprs_t *A, position_t *ppos)
 {
-	if (ppos->lat[6] == ' ') {		// .01 arcminute
-	  A->g_ambiguity = 1;
-	  if (ppos->lat[5] == ' ') {		// .1 arcminute
-	    A->g_ambiguity = 2;
-	    if (ppos->lat[3] == ' ') {		// 1 arcminute
-	      A->g_ambiguity = 3;
-	      if (ppos->lat[2] == ' ') {	// 10 arcminutes
-	        A->g_ambiguity = 4;
-	      }
-	    }
-	  }
-	}
-
-	// For position ambiguity, we will create a value in the middle of the range
-	// and later inform the user of the level of ambiguity.
-
-	static const char *middle[5] = { "", "5", "50", "5.00", "30.00" };
-
-	if (A->g_ambiguity >= 1 && A->g_ambiguity <= 4) {
-	  int len = strlen(middle[A->g_ambiguity]);
-	  memcpy ( &(ppos->lat[7-len]), middle[A->g_ambiguity], len);
-	  memcpy ( &(ppos->lon[8-len]), middle[A->g_ambiguity], len);
-	}
-
-	A->g_lat = get_latitude_8 (ppos->lat, A->g_quiet);
-	A->g_lon = get_longitude_9 (ppos->lon, A->g_quiet);
+	A->g_lat = get_latitude_8 (A, ppos->lat);
+	A->g_lon = get_longitude_9 (A, ppos->lon);
 
 	A->g_symbol_table = ppos->sym_table_id;
 	A->g_symbol_code = ppos->symbol_code;
@@ -3835,10 +3803,17 @@ static void decode_compressed_position (decode_aprs_t *A, compressed_position_t 
  * Function:	get_latitude_8
  *
  * Purpose:	Convert 8 byte latitude encoding to degrees.
+ *		This is used for (uncompressed) Position & Object Reports
+ *		and MIC-E after some complicated gymnastics.
  *
- * Inputs:	plat 	- Pointer to first byte.
+ * Inputs:	A	- Attributes for decoded packet.
  *
- * Returns:	Double precision value in degrees.  Negative for South.
+ *		plat 	- Pointer to 8 character latitude string.
+ *			  Like 1234.56N or 1234.  N
+ *
+ *		A->quiet - Suppress error message output.
+ *
+ * Outputs:	A->g_ambiguity - Number of position ambiguity digits.
  *
  * Description:	Latitude is expressed as a fixed 8-character field, in degrees 
  *		and decimal minutes (to two decimal places), followed by the 
@@ -3853,13 +3828,15 @@ static void decode_compressed_position (decode_aprs_t *A, compressed_position_t 
  *		In generic format examples, the latitude is shown as the 8-character 
  *		string ddmm.hhN (i.e. degrees, minutes and hundredths of a minute north).
  *
- * Errors:	Return G_UNKNOWN for any type of error.
- *
- *		Should probably print an error message.
+ * Returns:	Double precision latitude in degrees.  G_UNKNOWN for error.
+ *		We could save it here, but...
+ *		The caller should store it in A->g_lat for better readability.
  *
  *------------------------------------------------------------------*/
 
-double get_latitude_8 (char *p, int quiet)
+static const char *middle[5] = { "", "5", "50", "5.00", "30.00" };
+
+double get_latitude_8 (decode_aprs_t *A, char *p)
 {
 	struct lat_s {
 	  unsigned char deg[2];
@@ -3873,10 +3850,32 @@ double get_latitude_8 (char *p, int quiet)
 	
 	plat = (void *)p;
 
+	if (plat->hmin[1] == ' ') {		// .01 arcminute
+	  A->g_ambiguity = 1;
+	  if (plat->hmin[0] == ' ') {		// .1 arcminute
+	    A->g_ambiguity = 2;
+	    if (plat->minn[1] == ' ') {		// 1 arcminute
+	      A->g_ambiguity = 3;
+	      if (plat->minn[0] == ' ') {	// 10 arcminutes
+	        A->g_ambiguity = 4;
+	      }
+	    }
+	  }
+	}
+
+	// For position ambiguity, we will create a value in the middle of the range.
+
+	if (A->g_ambiguity >= 1 && A->g_ambiguity <= 4) {
+	  int len = strlen(middle[A->g_ambiguity]);
+	  memcpy (p+7-len, middle[A->g_ambiguity], len);
+	}
+
+// Convert from character to double.
+
 	if (isdigit(plat->deg[0]))
 	  result += ((plat->deg[0]) - '0') * 10;
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in latitude.  Found '%c' when expecting 0-9 for tens of degrees.\n", plat->deg[0]);
 	  }
@@ -3886,7 +3885,7 @@ double get_latitude_8 (char *p, int quiet)
 	if (isdigit(plat->deg[1]))
 	  result += ((plat->deg[1]) - '0') * 1;
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in latitude.  Found '%c' when expecting 0-9 for degrees.\n", plat->deg[1]);
 	  }
@@ -3896,7 +3895,7 @@ double get_latitude_8 (char *p, int quiet)
 	if (plat->minn[0] >= '0' && plat->minn[0] <= '5')
 	  result += ((plat->minn[0]) - '0') * (10. / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in latitude.  Found '%c' when expecting 0-5 for tens of minutes.\n", plat->minn[0]);
 	  }
@@ -3906,7 +3905,7 @@ double get_latitude_8 (char *p, int quiet)
 	if (isdigit(plat->minn[1]))
 	  result += ((plat->minn[1]) - '0') * (1. / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in latitude.  Found '%c' when expecting 0-9 for minutes.\n", plat->minn[1]);
 	  }
@@ -3914,7 +3913,7 @@ double get_latitude_8 (char *p, int quiet)
 	}
 
 	if (plat->dot != '.') {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Unexpected character \"%c\" found where period expected in latitude.\n", plat->dot);
 	  }
@@ -3924,7 +3923,7 @@ double get_latitude_8 (char *p, int quiet)
 	if (isdigit(plat->hmin[0]))
 	  result += ((plat->hmin[0]) - '0') * (0.1 / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in latitude.  Found '%c' when expecting 0-9 for tenths of minutes.\n", plat->hmin[0]);
 	  }
@@ -3934,7 +3933,7 @@ double get_latitude_8 (char *p, int quiet)
 	if (isdigit(plat->hmin[1]))
 	  result += ((plat->hmin[1]) - '0') * (0.01 / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in latitude.  Found '%c' when expecting 0-9 for hundredths of minutes.\n", plat->hmin[1]);
 	  }
@@ -3947,7 +3946,7 @@ double get_latitude_8 (char *p, int quiet)
 	  return (result);
         }
         else if (plat->ns == 'n') {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Warning: Lower case n found for latitude hemisphere.  Specification requires upper case N or S.\n");
 	  }	  
@@ -3957,14 +3956,14 @@ double get_latitude_8 (char *p, int quiet)
 	  return ( - result);
 	}
 	else if (plat->ns == 's') {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Warning: Lower case s found for latitude hemisphere.  Specification requires upper case N or S.\n");	
 	  }  
 	  return ( - result);
 	}
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Error: '%c' found for latitude hemisphere.  Specification requires upper case N or S.\n", plat->ns);	 
 	  } 
@@ -3978,10 +3977,18 @@ double get_latitude_8 (char *p, int quiet)
  * Function:	get_longitude_9
  *
  * Purpose:	Convert 9 byte longitude encoding to degrees.
+ *		This is used for (uncompressed) Position & Object Reports
+ *		and MIC-E after some complicated gymnastics.
  *
- * Inputs:	plat 	- Pointer to first byte.
+ * Inputs:	A	- Attributes for decoded packet.
  *
- * Returns:	Double precision value in degrees.  Negative for West.
+ *		plon 	- Pointer to 9 character longitude string.
+ *			  Like 12345.67W
+ *			  Might be modified by Position Ambiguity processing.
+ *
+ *		A->g_ambiguity - Number of position ambiguity digits.
+ *
+ *		A->g_quiet - Suppress error message output.
  *
  * Description:	Longitude is expressed as a fixed 9-character field, in degrees and 
  *		decimal minutes (to two decimal places), followed by the letter E 
@@ -3994,14 +4001,13 @@ double get_latitude_8 (char *p, int quiet)
  *		In generic format examples, the longitude is shown as the 9-character 
  *		string dddmm.hhW (i.e. degrees, minutes and hundredths of a minute west).
  *
- * Errors:	Return G_UNKNOWN for any type of error.
- *
- * Example:	
+ * Returns:	Double precision latitude in degrees.  G_UNKNOWN for error.
+ *		We could save it here, but...
+ *		The caller should store it in A->g_lat for better readability.
  *
  *------------------------------------------------------------------*/
 
-
-double get_longitude_9 (char *p, int quiet)
+double get_longitude_9 (decode_aprs_t *A, char *p)
 {
 	struct lat_s {
 	  unsigned char deg[3];
@@ -4015,10 +4021,19 @@ double get_longitude_9 (char *p, int quiet)
 	
 	plon = (void *)p;
 
+	// For position ambiguity, we will create a value in the middle of the range.
+
+	if (A->g_ambiguity >= 1 && A->g_ambiguity <= 4) {
+	  int len = strlen(middle[A->g_ambiguity]);
+	  memcpy (p+8-len, middle[A->g_ambiguity], len);
+	}
+
+// Convert from character to double.
+
 	if (plon->deg[0] == '0' || plon->deg[0] == '1')
 	  result += ((plon->deg[0]) - '0') * 100;
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in longitude.  Found '%c' when expecting 0 or 1 for hundreds of degrees.\n", plon->deg[0]);
 	  }
@@ -4028,7 +4043,7 @@ double get_longitude_9 (char *p, int quiet)
 	if (isdigit(plon->deg[1]))
 	  result += ((plon->deg[1]) - '0') * 10;
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in longitude.  Found '%c' when expecting 0-9 for tens of degrees.\n", plon->deg[1]);
 	  }
@@ -4038,7 +4053,7 @@ double get_longitude_9 (char *p, int quiet)
 	if (isdigit(plon->deg[2]))
 	  result += ((plon->deg[2]) - '0') * 1;
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in longitude.  Found '%c' when expecting 0-9 for degrees.\n", plon->deg[2]);
 	  }
@@ -4048,7 +4063,7 @@ double get_longitude_9 (char *p, int quiet)
 	if (plon->minn[0] >= '0' && plon->minn[0] <= '5')
 	  result += ((plon->minn[0]) - '0') * (10. / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in longitude.  Found '%c' when expecting 0-5 for tens of minutes.\n", plon->minn[0]);
 	  }
@@ -4058,7 +4073,7 @@ double get_longitude_9 (char *p, int quiet)
 	if (isdigit(plon->minn[1]))
 	  result += ((plon->minn[1]) - '0') * (1. / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in longitude.  Found '%c' when expecting 0-9 for minutes.\n", plon->minn[1]);
 	  }
@@ -4066,7 +4081,7 @@ double get_longitude_9 (char *p, int quiet)
 	}
 
 	if (plon->dot != '.') {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Unexpected character \"%c\" found where period expected in longitude.\n", plon->dot);
 	  }
@@ -4076,7 +4091,7 @@ double get_longitude_9 (char *p, int quiet)
 	if (isdigit(plon->hmin[0]))
 	  result += ((plon->hmin[0]) - '0') * (0.1 / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in longitude.  Found '%c' when expecting 0-9 for tenths of minutes.\n", plon->hmin[0]);
 	  }
@@ -4086,7 +4101,7 @@ double get_longitude_9 (char *p, int quiet)
 	if (isdigit(plon->hmin[1]))
 	  result += ((plon->hmin[1]) - '0') * (0.01 / 60.);
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Invalid character in longitude.  Found '%c' when expecting 0-9 for hundredths of minutes.\n", plon->hmin[1]);
 	  }
@@ -4099,7 +4114,7 @@ double get_longitude_9 (char *p, int quiet)
 	  return (result);
         }
         else if (plon->ew == 'e') {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Warning: Lower case e found for longitude hemisphere.  Specification requires upper case E or W.\n");
 	  }	  
@@ -4109,14 +4124,14 @@ double get_longitude_9 (char *p, int quiet)
 	  return ( - result);
 	}
 	else if (plon->ew == 'w') {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Warning: Lower case w found for longitude hemisphere.  Specification requires upper case E or W.\n");
 	  }	  
 	  return ( - result);
 	}
 	else {
-	  if ( ! quiet) {
+	  if ( ! A->g_quiet) {
 	    text_color_set(DW_COLOR_ERROR);
 	    dw_printf("Error: '%c' found for longitude hemisphere.  Specification requires upper case E or W.\n", plon->ew);	
 	  }  
@@ -5377,7 +5392,7 @@ int main (int argc, char *argv[])
 
 /***********  MIC-E Position Report  ***********/
 
-	// Two partial examples from the spec.
+	// Combined two partial examples from the spec.
 	dectest ("A>S32U6T:`(_fn\"Oj/", &A);
 	if ( ! almosteq(A.g_lat, 33 + 25.64/60)) nogood
 	if ( ! almosteq(A.g_lon, -(12 + 7.74/60))) nogood
@@ -5386,6 +5401,16 @@ int main (int argc, char *argv[])
 	if (A.g_speed_mph < 22 || A.g_speed_mph > 24) nogood
 	if (A.g_course != 251) nogood
 
+	// Try Position Ambiguity.
+	// Note:  LZ because ZZ produces 112 degrees.
+	// I wonder if anyone has ever generated this.
+	dectest ("A>S32ULZ:`(_fn\"Oj/", &A);
+	if ( ! almosteq(A.g_lat, 33 + 25.50/60)) nogood
+	if ( ! almosteq(A.g_lon, -(12 + 7.50/60))) nogood
+	if (A.g_symbol_table != '/') nogood
+	if (A.g_symbol_code != 'j') nogood
+	if (A.g_speed_mph < 22 || A.g_speed_mph > 24) nogood
+	if (A.g_course != 251) nogood
 
 	dectest ("N83MZ>T2TQ5U,WA1PLE-4*:`c.l+@&'/'\"G:} KJ6TMS|!:&0'p|!w#f!|3", &A);
 	if ( ! almosteq(A.g_lat, 42 + 41.5502/60)) nogood
