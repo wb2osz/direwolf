@@ -352,7 +352,7 @@ list(APPEND dectest_SOURCES
   ${CUSTOM_SRC_DIR}/deviceid.c
   ${CUSTOM_SRC_DIR}/dwgpsnmea.c
   ${CUSTOM_SRC_DIR}/dwgps.c
-  #${CUSTOM_SRC_DIR}/dwgpsd.c
+  ${CUSTOM_SRC_DIR}/dwgpsd.c
   ${CUSTOM_SRC_DIR}/serial_port.c
   ${CUSTOM_SRC_DIR}/textcolor.c
   ${CUSTOM_SRC_DIR}/dtime_now.c
