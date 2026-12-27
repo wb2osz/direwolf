@@ -380,6 +380,7 @@ set_target_properties(dectest
 target_link_libraries(dectest
   ${MISC_LIBRARIES}
   ${REGEX_LIBRARIES}
+  ${GPSD_LIBRARIES}
   )
 
 
