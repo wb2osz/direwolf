@@ -363,6 +363,12 @@ list(APPEND dectest_SOURCES
   ${CUSTOM_SRC_DIR}/textcolor.c
   )
 
+if(WIN32 OR CYGWIN)
+  list(REMOVE_ITEM dectest_SOURCES
+    ${CUSTOM_SRC_DIR}/dwgpsd.c
+    )
+endif()
+
 add_executable(dectest
   ${dectest_SOURCES}
   )
