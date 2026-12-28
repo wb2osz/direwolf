@@ -163,10 +163,10 @@
  *		Avoided unnecessary RR when I frame could take care of the ack.
  *		(This led to issue 132 where outgoing data sometimes got stuck in the queue.)
  *
- * Version 1.9, December 2025 - April 2026
+ * Version 1.9, December 2026:
  *
  *		Improve generation of SREJ frames by waiting for end of incoming transmission.
- *		Interoperability testing with OpenTNC.
+ *		Extensive interoperability testing with OpenTNC.
  *
  *------------------------------------------------------------------*/
 
@@ -231,6 +231,12 @@ static int s_debug_misc = 0;		// Anything left over that might be interesting.
  *
  * One instance for each link identified by 
  *	[ client, channel, owncall, peercall ]
+ *
+ * In theory, a single direwolf instance could have multiple client apps,
+ * both with concurrent connections to other stations.
+ * For instance, we could have two packet terminal applications, going thru
+ * one direwolf instance, and each of them could have a separate indpendent
+ * session to different BBS stations, both on the same or different radio frequency.
  */
 
 enum dlsm_state_e { 
@@ -335,10 +341,10 @@ Let's try this instead:
 
 	New idea, as suggested by Dave Platt:
 	Start off with very safe values until the XID negotiation is complete.
-	e.g. mod 128 SREJ window size might start at something like 4 or 8 and
+	e.g. mod 128 SREJ window size might start at something like 8 and
 	then get negotiated to (hopefully) something larger.
 	Very little disruption to the code.
-	Data transfer can start sooner, making the experience more responsive.
+	Data transfer can start sooner, making the user experience more responsive.
 */
 			
 
@@ -389,6 +395,12 @@ typedef struct ax25_dlsm_s {
 						// Can be changed to 'srej_multi' with XID exchange.
 						// Should be used only with modulo 128.  (Is this enforced?)
 
+	int segmenter;				// Should segmentation be used when transmit data is too large?
+						// Originally this was portrayed as a mandatory feature
+						// and always enabled.  In some revision, an XID option
+						// bit for it appeared.  So, we now enable it only if both
+						// stations agree.
+
 	int n1_paclen;				// Maximum length of information field, in bytes.
 						// Starts out as 256 but can be negotiated higher.
 						// (Protocol Spec has this in bits.  It is in bytes here.)
@@ -425,7 +437,10 @@ typedef struct ax25_dlsm_s {
 
 	int layer_3_initiated;			// SABM(E) was sent by request of Layer 3; i.e. DL-CONNECT request primitive.
 						// I think this means that it is set only if we initiated the connection.
-						// It would not be set if we are in the middle of accepting a connection from the other station.
+						// It would not be set if we are in the middle of accepting a connection
+						// from the other station.
+						// Can we eliminate this variable?  It doesn't seem to serve any purpose.
+						// It seems to be equivalent to being in one of the awaiting connection states.
 	
 // Next 5 are called exception conditions.
 // Make that 4.  I did not see any need for selective reject exception.
@@ -1389,6 +1404,23 @@ void dl_disconnect_request (dlq_item_t *E)
  *
  *		The Segmenter Ready State SDL has no decision based on protocol version.
  *
+ * Discussion:	AX.25 segmentation lets a connected-mode station send an information packet larger than the
+ *		link's negotiated maximum information-field size. It splits the packet across several I frames;
+ *		the receiver buffers the pieces and reassembles them before passing the data upward.  It's a
+ *		link-layer feature, not the same thing as AX.25's I-frame sequence numbering or retransmission.
+ *
+ *		Encoding (AX.25 v2.2): each segment uses the PID value 0x08 ("segmentation"), followed by
+ *		a one-byte segment control field, then that segment's data. In the control byte, bit 7 (F)
+ *		marks the first segment; the lower 7 bits (X) give the number of additional segments remaining.
+ *		Thus 0x80 | X marks the first segment, while later segments carry the remaining count without
+ *		the first-segment bit. For example, 0x82 means "first segment, with two more segments to follow";
+ *		0x01 means "one more after this"; 0x00 marks the last segment. 
+ *
+ *		One implementation detail matters: the base specification's described header does not include a
+ *		separate byte for the original upper-layer PID. Dire Wolf uses an extra original-PID byte in the
+ *		first segment, while the X count includes that byte. So implementations can differ in how they
+ *		preserve the original PID during reassembly; check the peer's behavior if interoperability matters.
+ *
  *------------------------------------------------------------------------------*/
 
 static void data_request_good_size (ax25_dlsm_t *S, cdata_t *txdata);
@@ -1418,6 +1450,9 @@ void dl_data_request (dlq_item_t *E)
 	  return;
 	}
 
+// Send normally if it fits within PACLEN.
+// But, if it is too long, split it up as seen later below.
+
 	if (E->txdata->len <= S->n1_paclen) {
 	  data_request_good_size (S, E->txdata);
 	  E->txdata = NULL;	// Now part of transmit I frame queue.
@@ -1428,13 +1463,25 @@ void dl_data_request (dlq_item_t *E)
 
 // Erratum: Don't do V2.2 segmentation for a V2.0 link.
 // In this case, we can just split it into multiple frames not exceeding the specified max size.
-// Hopefully the receiving end treats it like a stream and doesn't care about length of each frame.
 
-	if (S->modulo == 8) {
+// If the receiving end application treats AX.25 connections like a stream, it won't even
+// know that the data was split up.  However, if the receiving end application considers frames to
+// represent different records, oh, well, we did what we could under the circumstances.
+
+// In version 1.9, the segmenter is now used only if both stations agree on it.
+// Obviously, this means XID exchange which can only happen with v2.2.
+// If not enabled, we can split the data across multiple ordinary I frames.
+// Issue a warning in this case.
+
+	if ( ! S->segmenter) {
 
 	  int num_frames = 0;
 	  int remaining_len = E->txdata->len;
 	  int offset = 0;
+
+	  text_color_set(DW_COLOR_DEBUG);
+	  dw_printf ("Warning: Transmit data length %d exceeds maximum %d from PACLEN.\n", E->txdata->len, S->n1_paclen);
+	  dw_printf ("This will be split into multiple I frames not exceeding PACLEN.\n");
 
 	  while (remaining_len > 0) {
 	    int this_len = MIN(remaining_len, S->n1_paclen);
@@ -1489,27 +1536,27 @@ void dl_data_request (dlq_item_t *E)
 
 //	(addresses)
 //	(control bytes)
-//	PID = 0x08	means segment
-//	0x82	- Start of info field.
-//		  MSB set indicates FIRST segment.
-//		  2, in lower 7 bits, means 2 more segments to follow.
-//	0xF0	- original PID, typical value.
-//	'A'	- For the FIRST segment, we have PID and N1-2 data bytes.
-//	'B'
+//	PID = 0x08 means segment
+//	Info:		0x82	- Start of info field.
+//	len=4			  MSB set indicates FIRST segment.
+//				  2, in lower 7 bits, means 2 more segments to follow.
+//			0xF0	- original PID, typical value.
+//			'A'	- For the FIRST segment, we have PID and N1-2 data bytes.
+//			'B'
 
 //	(addresses)
 //	(control bytes)
-//	PID = 0x08	means segment
-//	0x01	- Means 1 more segment follows.
-//	'C'	- For subsequent (not first) segments, we have up to N1-1 data bytes.
-//	'D'
-//	'E'
+//	PID = 0x08 means segment
+//	Info:		0x01	- Means 1 more segment follows.
+//	len=4		'C'	- For subsequent (not first) segments, we have up to N1-1 data bytes.
+//			'D'
+//			'E'
 
 //	(addresses)
 //	(control bytes)
 //	PID = 0x08
-//	0x00 - 0 means no more to follow.  i.e.  This is the last.
-//	'E'
+//	Info:		0x00 - 0 means no more to follow.  i.e.  This is the last.
+//	len=2		'F'
 
 
 // Number of segments is ceiling( (datalen + 1 ) / (N1 - 1))
@@ -2184,13 +2231,49 @@ static void dl_data_indication (ax25_dlsm_t *S, int pid, char *data, int len)
 	  else if (data[0] & 0x80) {
 
 // Ready state, First segment.
+
+// As an example, suppose we had 6 bytes of data "ABCDEF".
+// With N1 ("paclen") = 4, it would be split up like this:
+
+// The PID is 0x08 meaning a segment.
+// The first byte of the information part has the segment identifier with this format:
+//
+//	x xxxxxxx
+//	| ---+---
+//	|    |
+//	|    +- Number of additional segments to follow.
+//	|
+//	+- '1' means it is the first segment.
+
+// The first segment looks like this:
+
+//	(addresses)
+//	(control bytes)
+//	PID = 0x08 means segment
+//	Info:		0x82	- Start of info field.
+//	len=4			  MSB set indicates FIRST segment.
+//		  		  2, in lower 7 bits, means 2 more segments to follow.
+//			0xF0	- original PID, typical value.
+//			'A'	- For the FIRST segment, we have PID and N1-2 data bytes.
+//			'B'
+//
+// Additional two example frames below in section that processes them.
+
 // There are two header bytes and then the actual data of len-2 bytes.
-// If len < 2, we have a negative data length.  Not good if byte count for memcpy.
-// Zero length segment would not make any sense either, so insist len >= 3.
+// If len < 2, we have a negative data length.  Not good.
+// Zero length data would not make any sense either, so insist len >= 3.
 
 	    if (len >= 3) { 
 	      S->ra_following = data[0] & 0x7f;
 	      int total = (S->ra_following + 1) * (len - 1) - 1;		// len should be other side's N1
+
+		// Let's analyze above.
+		// ( 2 segments following + 1) * (info part length 4 - 1) - 1
+		//                       3     *          3               - 1     = 8
+		//
+		// So we have 2 data bytes in the first, 3 in the second, and up to 3 in the final.
+		// That all looks good.
+
 	      S->ra_buff = cdata_new(data[1], NULL, total);
 	      S->ra_buff->size = total;	// max that we are expecting.
 	      S->ra_buff->len = len - 2;	// how much accumulated so far.
@@ -2246,9 +2329,26 @@ static void dl_data_indication (ax25_dlsm_t *S, int pid, char *data, int len)
 	  else {
 
 // Reassembling data state, NOT first segment.
+
+// Continuing example, above, here are the remaining frames.
+//
+//	(addresses)
+//	(control bytes)
+//	PID = 0x08 means segment
+//	Info:		0x01	- Means 1 more segment follows.
+//	len=4		'C'	- For subsequent (not first) segments, we have up to N1-1 data bytes.
+//			'D'
+//			'E'
+
+//	(addresses)
+//	(control bytes)
+//	PID = 0x08
+//	Info:		0x00 - 0 means no more to follow.  i.e.  This is the last.
+//	len=2		'F'
+
 // There is one header byte and then the actual data of len-1 bytes.
-// If len < 1, we have a negative data length.  Not good if byte count for memcpy.
-// Zero length segment would not make any sense either, so insist len >= 2.
+// If len < 1, we have a negative data length.  Not good.
+// Zero length segment data would not make any sense either, so insist len >= 2.
 
 	    if (len >= 2) { 
 	      S->ra_following = data[0] & 0x7f;
@@ -2597,7 +2697,7 @@ void lm_data_indication (dlq_item_t *E)
 	    break;
 
 // Erratum: The AX.25 spec is not clear about whether SREJ should be command, response, or both.
-// The underlying X.25 spec clearly says it is response only.  Let's go with that.
+// The underlying X.25 spec clearly says SREJ IS RESPONSE ONLY.  Let's go with that.
 
 	  case frame_type_S_SREJ:
 	  case frame_type_U_DM:
@@ -2812,6 +2912,21 @@ void lm_data_indication (dlq_item_t *E)
 
 static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid, char *info_ptr, int info_len)
 {
+
+// Heuristic suggested by Dave Platt.
+// Suppose that we sent SABMe and the other station replied with
+// UA and immediately started sending I frames.
+// A typical example would be logging into a packet BBS.
+// Suppose that the UA got lost.
+// We can pretend that we heard UA and keep on truckin'.
+
+	if (S->state == state_1_awaiting_connection ||
+	    S->state == state_5_awaiting_v22_connection) {
+
+	  ua_frame (S, 1);	// Sets state to connected.
+	}
+
+
 // My addition - see discussion with rr_dedupe_nr definition.
 
 #if EXPERIMENT_DEDUPE_RR
@@ -2844,6 +2959,7 @@ static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid
 	  case 	state_5_awaiting_v22_connection:
 
 	    // Ignore it.  Keep same state.
+	    // Now unreachable after adding heuristic.
 	    break;
  
 	  case 	state_2_awaiting_release:
@@ -2977,7 +3093,12 @@ static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid
 	      dw_printf ("Stream %d: AX.25 Protocol Error O: Information part length, %d, not in range of 0 thru %d.\n", S->stream_id, info_len, AX25_MAX_INFO_LEN);
 
 	      establish_data_link (S);
-	      S->layer_3_initiated = 0;
+	      S->layer_3_initiated = 0;		// Erratum? All other places this is set to 1 between
+						// establish_data_link and going into an awaiting connection
+						// state.
+						// The larger question is whether this variable is useful.
+						// It seems to correspond to being in one of the awaiting
+						// states and is checked only if in one of those states.
 
 	      // The original spec always sent SABM and went to state 1.
 	      // I was thinking, why not use v2.2 instead of we were already connected with v2.2?
@@ -3024,7 +3145,7 @@ static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid
  *
  *		4.3.2.4. Selective Reject (SREJ) Command and Response
  *
- * 	(Erratum: X.25 clearly states that SREJ is can only be response.  So it must be F bit.)
+ * 	(Erratum: X.25 clearly states that SREJ CAN ONLY BE RESPONSE.  So it must be F bit.)
  *
  *		The selective reject, SREJ, frame is used by the receiving TNC to request retransmission of the single I frame
  *		numbered N(R). If the P/F bit in the SREJ frame is set to "1", then I frames numbered up to N(R)-1 inclusive are
@@ -3075,6 +3196,8 @@ static void i_frame (ax25_dlsm_t *S, cmdres_t cr, int p, int nr, int ns, int pid
  *
  *	(Erratum: X.25 clearly states that REJ/SREJ should not be mixed.  Basic (mod 8) allows only REJ.
  *		  Extended (mod 128) gives you a choice of one or the other for a link.)
+ *		  REJ could be extremely inefficient with a large window size so, IMHO,
+ *		  we shouldn't allow it because we have something better.
  *
  *		When an I frame is received with a correct FCS but its send sequence number N(S) does not match the current
  *		receiver's receive state variable, and if N(S) indicates 2 or more frames are missing, a REJ frame is transmitted.
@@ -3464,8 +3587,7 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 	      dw_printf ("INTERNAL ERROR, additional nr=%d, modulo=%d, %s line %d\n", askfor[i], S->modulo, __func__, __LINE__);
 	    }
 
-	    // There is also a form to specify a span but this is not
-	    // generated yet.  Maybe later.  TODO?
+	    // There is also a form to specify a span.
 
 		// We can have a single sequence number like this:
 		//	xxxxxxx0
@@ -3480,7 +3602,7 @@ static void send_srej_frames (ax25_dlsm_t *S, int *askfor, int count)
 		// Reference:  http://www.itu.int/rec/T-REC-X.25-199610-I/en/  Table 2-10/X.25
 		// See also:  resend_for_srej()
 
-	    // Do we have adjacent consequtive numbers?
+	    // Do we have adjacent consecutive numbers?
 	    int first = askfor[i];
 	    int last = -1;	// -1 for none.
 	    while (i < count-1 && askfor[i+1] == ((askfor[i] + 1) & 0x7f)) {
@@ -4546,6 +4668,10 @@ static void sabm_e_frame (ax25_dlsm_t *S, int extended, int p)
 	    // Of course, we wouldn't get this far if local callsigns were not "registered."
 
 	    if (extended) {
+	      // The E in SABME means Extended.
+	      // Extended sequence numbers are modulo 128.
+	      // I don't want to hear any foolishness about
+	      // using XID to drop back to modulo 8.
 	      set_version_2_2 (S);
 	    }
 	    else {
@@ -4650,8 +4776,65 @@ static void sabm_e_frame (ax25_dlsm_t *S, int extended, int p)
 	  case 	state_3_connected:
 	  case 	state_4_timer_recovery:
 
-	    {
+		// How could we end up here?
 
+	    if (S->vr == 0 && S->va == 0) {
+
+		// This is my own special case based on something seen.
+		//
+		//	Other end sends		We send
+		//	SABMe	->
+		//		(lost)	<-	UA  - now in connected state
+		//		(lost)	<-	I frame 0
+		//		(lost)	<-	I frame 1
+		//	(delay)
+		//	SABMe	->	
+		//
+		// So, here we are in connected state, and maybe even started
+		// sending data but session originator did not see any reply
+		// and sent another SABMe.  Or even SABM, discussion below.
+		//
+		// If no data has been sent yet, no problem, send UA and carry on
+		// as if we had been in disconnected state.
+		//
+		// But, what if we had already started sending data?  The other
+		// station will notice something missing and ask for repeat of 0 and 1.
+		// We can do a little better by resending what was already sent.
+		// Don't mess with any of the sequence number variables.
+
+	      cmdres_t res = cr_res;
+	      int f = p;
+	      int nopid = 0;
+
+	      packet_t pp = ax25_u_frame (S->addrs, S->num_addr, res, frame_type_U_UA, f, nopid, NULL, 0);
+	      lm_data_request (S->chan, TQ_PRIO_1_LO, pp);
+
+		// If the other station is Dire Wolf, it could start out with
+		// SABME and fallback to SABM if no reply.  We need to ensure that
+		// the sequence number modulo value matches the current SABMe.
+		// N.B. These do not mess with the sequence numbers.
+
+	      if (extended) {
+	        set_version_2_2 (S);
+	      }
+	      else {
+	        set_version_2_0 (S);
+	      }
+
+	      if (S->vs != 0) {  // if we sent any data.
+	        invoke_retransmission (S, 0);
+	      }
+	    }
+	    else {
+
+		// Pretty much based on the standard.
+		// Other station has sent I frames and/or ack'd mine.
+		//
+		// How can we distinguish between these two cases?
+		// In the first, The other end has not sent or ack'd any I frames
+		// so when v(r) and v(a) would be 0.
+		// Either non-zero is most likely, but not guaranteed to be the second case.
+		//
 		// This is an interesting scenario that I was not expecting but stumbled into.
 		// If the incoming I frame n(r) is out of bounds, there is an attempt to
 		// establish a new link by sending SABMe.  That is how we could end up receiving it
@@ -4683,7 +4866,11 @@ static void sabm_e_frame (ax25_dlsm_t *S, int extended, int p)
 	        text_color_set(DW_COLOR_ERROR);
 	        dw_printf ("Stream %d: AX.25 Protocol Error F: Data Link reset; i.e. SABM(e) received in state %d.\n", S->stream_id, S->state);
 	      }
-	      if (S->vs != S->va) {
+	      if (S->vs != S->va) {	// What is reasoning here?
+					// That we sent something, not yet ack'd?
+		// This discards any data chunks waiting to be sent.  Why?
+		// Something will get lost if the connection gets confused and
+		// is reestablished.  But why discard only in this one situation?
 	        discard_i_queue (S);
 	        // dl connect indication
 	        int incoming = 1;
@@ -6652,6 +6839,7 @@ static void select_t1_value (ax25_dlsm_t *S)
 static void set_version_2_0 (ax25_dlsm_t *S)
 {
 	S->srej_enable = srej_none;
+	S->segmenter = 0;
 	S->modulo = 8;
 	S->n1_paclen = g_misc_config_p->paclen;
 	S->k_maxframe = g_misc_config_p->maxframe_basic;
@@ -6670,6 +6858,7 @@ static void set_version_2_2 (ax25_dlsm_t *S)
 {
 	S->srej_enable = srej_single;	// Start with single.
 					// Can be increased to multi with XID exchange.
+	S->segmenter = 0;
 	S->modulo = 128;
 	S->n1_paclen = g_misc_config_p->paclen;
 	// Try something new in version 1.9.
@@ -6710,6 +6899,17 @@ static void set_version_2_2 (ax25_dlsm_t *S)
  * Pattern noticed:  Anytime we have "is_good_nr" returning true, we should always
  *			- set V(A) from N(R) or
  *			- call "check_i_frame_ackd" which does the same and some timer stuff.
+ *
+ * Possible Issue?	
+ *		in https://github.com/isomer/ax25embed/blob/main/ax25/ax25_dl.c we
+ *		find this note:
+ *
+ *			"I think that when processing REJ and SREJ when checking
+ *		 	 V(a) <= N(r) <= V(s) it should instead be V(a) <= N(r) < V(s)
+ *			 otherwise you can end up attempting to retransmit a frame that's
+ *			 not been sent yet."
+ *
+ *		Seems to work OK, but this is something to think about some time.
  *
  *------------------------------------------------------------------------------*/
 
@@ -7052,6 +7252,8 @@ static void initiate_negotiation (ax25_dlsm_t *S, struct xid_param_s *param)
 	        break;
 	    }
 
+	    param->segmenter = 1;		// See if other end recognizes it.
+
 	    param->modulo = S->modulo;
 
 /*
@@ -7262,6 +7464,8 @@ static void complete_negotiation (ax25_dlsm_t *S, struct xid_param_s *param)
 	if (param->srej != srej_not_specified) {
 	  S->srej_enable = param->srej;
 	}
+
+	S->segmenter = param->segmenter;
 
 	if (param->modulo != modulo_unknown) {
 	  // Disaster if aren't agreeing on this.
