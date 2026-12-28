@@ -1279,13 +1279,23 @@ cdata_t *cdata_new (int pid, char *data, int len)
 	int size;
 	cdata_t *cdata;
 
+	if (len < 0) {
+	  // Don't expect 0 but I guess it would not be harmful.
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR: cdata_new(len=%d) - Please report this.\n", len);
+	  len = 0;
+	}
+
 	s_cdata_new_count++;
 
 	/* Round up the size to the next 128 bytes. */
-	/* The theory is that a smaller number of unique sizes might be */
+	/* The theory is that fewer unique small sizes might be */
 	/* beneficial for memory fragmentation and garbage collection. */
 
 	size = ( len + 127 ) & ~0x7f;
+
+	// Don't let data buffer size be zero.
+	if (size <= 0) size = 128;
 
 	cdata = malloc ( sizeof(cdata_t) + size );
 	if (cdata == NULL) {
@@ -1300,13 +1310,20 @@ cdata_t *cdata_new (int pid, char *data, int len)
 	cdata->size = size;
 	cdata->len = len;
 
-	assert (len >= 0 && len <= size);
-	if (data == NULL) {
+	if (data == NULL && size >= 0) {
+	  // No data.  Don't leave uninitialized.
 	  memset (cdata->data, '?', size);
 	}
-	else {
+	else if (len >= 0 && len <= size) {
+	  // Safe to copy.
 	  memcpy (cdata->data, data, len);
 	}
+	else {
+	  // Earlier code should have prevented us from getting here. 
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR: cdata_new data length (%d) > buffer size (%d) - Please report this.\n", len, size);
+	}
+
 	return (cdata);
 
 }  /* end cdata_new */
