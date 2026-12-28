@@ -1469,7 +1469,7 @@ static int mic_e_digit (decode_aprs_t *A, char c, int mask, int *std_status, int
 	  dw_printf("Invalid character \"%c\" in MIC-E destination/latitude.\n", c);
 	}
 
-	return ('0');
+	return ('?');
 }
 
 
@@ -1506,7 +1506,7 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 	p = (struct aprs_mic_e_s *)info;
 
 /* Destination is really latitude of form ddmmhh. */
-/* Message codes are buried in the first 3 digits. */
+/* Status codes are buried in the first 3 digits. */
 
 	ax25_get_addr_with_ssid (pp, AX25_DESTINATION, dest);
 
@@ -1577,7 +1577,7 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 /* Not quite that simple :-( */
 
 	ch = p->lon[0];
-	int deg = 0;
+	int deg = -1;
 
 	if (offset && ch >= 118 && ch <= 127) {		/* 0 - 9 degrees */
 	    deg = ch - 118;
@@ -1591,15 +1591,25 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 	else if (offset && ch >= 38 && ch <= 107) {	/* 110 - 179 degrees */		
 	    deg = (ch - 38) + 110;
 	}
-	else if ( ! A->g_quiet) {
-	   text_color_set(DW_COLOR_ERROR);
-	   dw_printf("Invalid character 0x%02x for MIC-E Longitude Degrees.\n", ch);
+	else {
+	    deg = -1;
+	    if ( ! A->g_quiet) {
+	       text_color_set(DW_COLOR_ERROR);
+	       dw_printf("Invalid character 0x%02x for MIC-E Longitude Degrees.\n", ch);
+	    }
 	}
 
-	lon_str[2] = deg % 10 + '0';  deg = deg / 10;
-	lon_str[1] = deg % 10 + '0';  deg = deg / 10;
-	lon_str[0] = deg + '0';
-	
+	if (deg >= 0) {
+	    lon_str[2] = deg % 10 + '0';  deg = deg / 10;
+	    lon_str[1] = deg % 10 + '0';  deg = deg / 10;
+	    lon_str[0] = deg + '0';
+	}
+	else {
+	    lon_str[2] = '?';
+	    lon_str[1] = '?';
+	    lon_str[0] = '?';
+	}
+
 /* Second character of information field is longitude minutes. */
 /* These are all printable characters. */
 
@@ -1616,8 +1626,7 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
  * This was direct over the air with no opportunity for a digipeater
  * or anything else to corrupt the packet.
  */
-	int mm = 0;
-
+	int mm = -1;
 	ch = p->lon[1];
 
 	if (ch >= 88 && ch <= 97) {		/* 0 - 9 minutes*/
@@ -1626,36 +1635,56 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 	else if (ch >= 38 && ch <= 87) {	/* 10 - 59 minutes */
 	  mm = (ch - 38) + 10;
 	}
-	else if ( ! A->g_quiet) {
-	  text_color_set(DW_COLOR_ERROR);
-	  dw_printf("Invalid character 0x%02x for MIC-E Longitude Minutes.\n", ch);
+	else {
+	  mm = -1;
+	  if ( ! A->g_quiet) {
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Invalid character 0x%02x for MIC-E Longitude Minutes.\n", ch);
+	  }
 	}
 
-	lon_str[4] = mm % 10 + '0';  mm = mm / 10;
-	lon_str[3] = mm + '0';
+	if (mm >= 0) {
+	  lon_str[4] = mm % 10 + '0';  mm = mm / 10;
+	  lon_str[3] = mm + '0';
+	}
+	else {
+	  lon_str[4] = '?';
+	  lon_str[3] = '?';
+	}
+
 
 /* Third character of information field is longitude hundredths of minutes. */
 /* There are 100 possible values, from 0 to 99. */
 /* Note that the range includes 4 unprintable control characters and DEL. */
 
-	int hh = 0;
-
+	int hh = -1;
 	ch = p->lon[2];
 
-	if (ch >= 28 && ch <= 127) {
+	if (ch >= 28 && ch <= 127) {		/* 0 - 99 */
 	  hh = ch - 28;
 	}
-	else if ( ! A->g_quiet) { 
-	  text_color_set(DW_COLOR_ERROR);
-	  dw_printf("Invalid character 0x%02x for MIC-E Longitude hundredths of Minutes.\n", ch);
+	else {
+	  hh = -1;
+	  if ( ! A->g_quiet) { 
+	    text_color_set(DW_COLOR_ERROR);
+	    dw_printf("Invalid character 0x%02x for MIC-E Longitude hundredths of Minutes.\n", ch);
+	  }
 	}
 
-	lon_str[5] = '.';
-	lon_str[7] = hh % 10 + '0';  hh = hh / 10;
-	lon_str[6] = hh + '0';
-	lon_str[8] = '?';
-	lon_str[9] = '\0';
-
+	if (hh >= 0) {
+	  lon_str[5] = '.';
+	  lon_str[7] = hh % 10 + '0';  hh = hh / 10;
+	  lon_str[6] = hh + '0';
+	  lon_str[8] = '?';
+	  lon_str[9] = '\0';
+	}
+	else {
+	  lon_str[5] = '.';
+	  lon_str[7] = '?';
+	  lon_str[6] = '?';;
+	  lon_str[8] = '?';
+	  lon_str[9] = '\0';
+	}
 
 /* 6th character of destination indicates east / west. */
 
@@ -3439,10 +3468,38 @@ static void weather_data (decode_aprs_t *A, char *wdata, int wind_prefix)
 	    }
 	  }
 
-	  else if (getwdata (&wp, 'T', 3, &fval)) {
+	  else if (getwdata (&wp, 'B', 3, &fval)) {
 
-	    /* WBGT which is a heat-stress index designed for real-world exposure. */
-	    /* https://en.wikipedia.org/wiki/Wet-bulb_globe_temperature */
+		// Black Globe Temperature is the temperature measured inside a black,
+		// usually matte-painted sphere exposed to the surrounding conditions.
+		// The sphere absorbs radiant heat from sunlight and nearby hot surfaces,
+		// so its reading reflects radiant heating as well as air temperature
+		// and air movement—it can be much higher than the air temperature in direct sun.
+
+		// It’s one of the measurements used to calculate wet-bulb globe temperature (WBGT),
+		// a heat-stress index that also uses air and wet-bulb temperatures. Black globe
+		// temperature alone is not the same as WBGT and shouldn’t be used by itself to judge heat risk. 
+
+	    if (fval != G_UNKNOWN) {
+	      char ctemp[40];
+	      snprintf (ctemp, sizeof(ctemp), ", BGT %.0f", fval);
+	      strlcat (A->g_weather, ctemp, sizeof(A->g_weather));
+	    }
+	  }
+
+	  else if (getwdata (&wp, 'W', 3, &fval)) {
+
+		// Wet-bulb globe temperature (WBGT) is an index used to assess heat stress,
+		// especially during outdoor work, sports, or other physical activity. It combines
+		// measurements that reflect humidity and evaporative cooling, radiant heat
+		// (such as direct sun), and air temperature. Wind and shade also affect the
+		// conditions it represents.
+
+		// Unlike the heat index, which mainly combines air temperature and humidity
+		// for shaded conditions, WBGT accounts for radiant heat and is more useful for
+		// judging exertional heat risk outdoors. It is a risk indicator, not a body
+		// temperature; interpretation depends on factors such as workload, clothing,
+		// acclimatization, and the applicable safety guidance.
 
 	    if (fval != G_UNKNOWN) {
 	      char ctemp[40];
@@ -5329,9 +5386,11 @@ static void dectest (char *test_in, decode_aprs_t *A)
 }
 
 // Is latitude or longitude close enough?
-// With DAO we should have resolution down to 0.00000167 degree.
+// Regular position and MIC-E have resolution 0.000167 degree.
+// With DAO we have resolution almost down to 0.00000167 degree.
 // Compressed location is a little different.
-#define almosteq(x,y) (abs((x)-(y)) <= 0.000002)
+// It has 0.00000263 (0.29 m) for latitude and double that for longitude.
+#define almosteq(x,y) (fabs((x)-(y)) <= 0.000006)
 
 // Report error.
 #define nogood {dw_printf("ERROR!  line %d\n", __LINE__); errors++;}
