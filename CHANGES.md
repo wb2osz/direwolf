@@ -1,8 +1,10 @@
 # Revision History
 
-## Development Version 1.9
+## Version 1.9 -- BETA TEST 1 -- December 2026
 
 ### New Features:
+
+- Proper decoding of position ambiguity.
 
 - Support added for XKISS ACKMODE.  This allows an application to receive notification after a packet has been transmitted.
 
@@ -26,9 +28,11 @@
 
 ## Version 1.8.1 -- November 2025
 
-### Bug Fixed:
+### Bugs Fixed:
 
 - Crash (sigsegv) after AX.25 connection attempt timeout with AGW network interface.
+
+- Multiple vulnerabilities reported.
 
 ## Version 1.8  --  October 2025
 
