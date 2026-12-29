@@ -1514,12 +1514,12 @@ void dl_data_request (dlq_item_t *E)
 //	(addresses)
 //	(control bytes)
 //	PID, typically 0xF0
-//	'A'	- first byte of information field
-//	'B'
-//	'C'
-//	'D'
-//	'E'
-//	'F'
+//	Info:		'A'	- first byte of information field
+//	len=6		'B'
+//			'C'
+//			'D'
+//			'E'
+//			'F'
 
 // Now consider the case where it would not fit.
 // We would change the PID to 0x08 meaning a segment.
