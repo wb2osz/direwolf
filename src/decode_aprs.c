@@ -1802,7 +1802,6 @@ static void aprs_mic_e (decode_aprs_t *A, packet_t pp, unsigned char *info, int 
 	deviceid_decode_mice (mcomment, trimmed, sizeof(trimmed), A->g_mfr, sizeof(A->g_mfr));
 
 
-
 // Possible altitude at beginning of remaining comment.
 // Three base 91 characters followed by }
 
@@ -5387,10 +5386,10 @@ static void dectest (char *test_in, decode_aprs_t *A)
 
 // Is latitude or longitude close enough?
 // Regular position and MIC-E have resolution 0.000167 degree.
-// With DAO we have resolution almost down to 0.00000167 degree.
-// Compressed location is a little different.
-// It has 0.00000263 (0.29 m) for latitude and double that for longitude.
-#define almosteq(x,y) (fabs((x)-(y)) <= 0.000006)
+// With DAO we they resolution almost down to 0.00000167 degree.
+// Compressed location has a much different encoding.
+// It has 0.00000263 deg (0.29 m) for latitude and double that for longitude.
+#define almosteq(x,y) (fabs((x)-(y)) <= (A.g_was_compressed ? 0.000006 : 0.000002))
 
 // Report error.
 #define nogood {dw_printf("ERROR!  line %d\n", __LINE__); errors++;}
@@ -5480,6 +5479,33 @@ int main (int argc, char *argv[])
 	if (A.g_course != 210) nogood
 	if (A.g_altitude_ft < 5786 || A.g_altitude_ft > 5788) nogood
 	if (strcmp(A.g_comment, " KJ6TMS") != 0) nogood
+
+	// N.E. semihemisphere
+	// Note the trailing space.  Seems like a Very Bad Idea.
+	// Copy/Paste from the screen dropped the trailing space.
+	dectest ("JO3TBT-7>SVPVR8:`B'9l b>/`\"Gr}_ ", &A);
+	if ( ! almosteq(A.g_lat, 36 + 6.28/60)) nogood
+	if ( ! almosteq(A.g_lon, 138 + 11.29/60)) nogood
+	if (A.g_symbol_table != '/') nogood
+	if (A.g_symbol_code != '>') nogood
+	if (A.g_speed_mph != 0) nogood
+	if (A.g_course != 70) nogood
+	if (A.g_altitude_ft < 5970 || A.g_altitude_ft > 5972) nogood
+
+	// Let's try it again, dropping the space, after a work-around.
+	// Vendor/model is unknown but we get the rest OK.
+	dectest ("JO3TBT-7>SVPVR8:`B'9l b>/`\"Gr}_", &A);
+	if ( ! almosteq(A.g_lat, 36 + 6.28/60)) nogood
+	if ( ! almosteq(A.g_lon, 138 + 11.29/60)) nogood
+	if (A.g_symbol_table != '/') nogood
+	if (A.g_symbol_code != '>') nogood
+	if (A.g_speed_mph != 0) nogood
+	if (A.g_course != 70) nogood
+	if (A.g_altitude_ft < 5970 || A.g_altitude_ft > 5972) nogood
+
+	// S.E. semihemisphere
+
+	// S.W. semihemisphere
 
 
 /***********  Object Report  ***********/
