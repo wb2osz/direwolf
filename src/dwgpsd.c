@@ -55,6 +55,8 @@
 
 #include <gps.h>
 
+#define STRINGIFY_IMPL(x) #x
+#define STRINGIFY(x) STRINGIFY_IMPL(x)
 
 
 // An API incompatibility was introduced with API version 7.
@@ -77,13 +79,13 @@
 #define MAX_TESTED_VERSION 14
 
 #if (GPSD_API_MAJOR_VERSION < 5) || (GPSD_API_MAJOR_VERSION > MAX_TESTED_VERSION)
-#pragma message "Your version of gpsd might be incompatible with this application."
-#pragma message "The libgps application program interface (API) often"
-#pragma message "changes to be incompatible with earlier versions."
-// I could not figure out how to do value substitution here.
-#pragma message "You have libgpsd API version GPSD_API_MAJOR_VERSION."
-#pragma message "The last that has been tested is MAX_TESTED_VERSION."
-#pragma message "Even if this builds successfully, it might not run properly."
+#pragma message("Your version of gpsd might be incompatible with this application.")
+#pragma message("The libgps application program interface (API) often")
+#pragma message("changes to be incompatible with earlier versions.")
+
+#pragma message("You have libgpsd API version " STRINIFY(GPSD_API_MAJOR_VERSION))
+#pragma message("The last that has been tested is " STRINGIFY(MAX_TESTED_VERSION))
+#pragma message("Even if this builds successfully, it might not run properly.")
 #endif
 
 
