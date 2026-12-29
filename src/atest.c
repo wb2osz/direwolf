@@ -85,6 +85,7 @@
 #include "fx25.h"
 #include "il2p.h"
 #include "hdlc_rec.h"
+#include "deviceid.h"
 
 
 #if 0	/* Typical but not flexible enough. */
@@ -544,6 +545,7 @@ int main (int argc, char *argv[])
 
 	fx25_init (d_x_opt);
 	il2p_init (d_2_opt);
+	deviceid_init ();
 
 	start_time = dtime_now();
 
@@ -898,7 +900,7 @@ void dlq_rec_frame (int chan, int subchan, int slice, packet_t pp, alevel_t alev
 
 
 
-#if 0		// temp experiment
+#if 0		// temp experiment --- Need new command line option.
 
 #include "decode_aprs.h"
 #include "log.h"
@@ -908,6 +910,7 @@ void dlq_rec_frame (int chan, int subchan, int slice, packet_t pp, alevel_t alev
 	  decode_aprs_t A;
 
 	  decode_aprs (&A, pp, 0, NULL);
+	  decode_aprs_print (&A);
 
 	  // Temp experiment to see how different systems set the RR bits in the source and destination.
 	  // log_rr_bits (&A, pp);
