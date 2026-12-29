@@ -74,7 +74,7 @@ typedef struct decode_aprs_s {
 	// This is so pfilter.c:filt_t does not need to duplicate the same work.
 
 	int g_has_thirdparty_header;
-	
+
 	enum packet_type_e {
 			packet_type_none=0,
 			packet_type_position,
@@ -135,7 +135,7 @@ typedef struct decode_aprs_s {
 
         char g_mfr[80];			/* Manufacturer or application. */
 
-        char g_mic_e_status[32];	/* MIC-E message. */
+        char g_mic_e_status[32];	/* MIC-E status. */
 
         double g_freq;			/* Frequency, MHz */
 
