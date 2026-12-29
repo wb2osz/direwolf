@@ -733,7 +733,24 @@ void deviceid_decode_mice (char *comment, char *trimmed, size_t trimmed_size, ch
 // Not found.
 
 	strlcpy (device, "UNKNOWN vendor/model", device_size);
-	strlcpy (trimmed, comment, trimmed_size);
+
+// I ran into a strange problem with the Yaesu VX-8.
+// After doing a copy/paste from the screen, I got "JO3TBT-7>SVPVR8:`B'9l b>/`"Gr}_"
+// The left over comment was "`"Gr}_"  and altitude was not getting extracted.
+// The device id was not being picked up because there needs to be a space at the end
+// which the copy/paste did not preserve.
+
+// We could also end up in this situation where there is a proper 2-character suffix
+// at the end but we don't recognize it because it was not found in the list.
+// Without a recognized suffix, the ' or ` is there when altitude could be next.
+// In order to process the altitude, we need to discard any leading ' or `.
+
+	if (strlen(comment) >= 5 && (comment[0] == '\'' || comment[0] == '`') && comment[4] == '}') {
+	  strlcpy (trimmed, comment + 1, trimmed_size);
+	}
+	else {
+	  strlcpy (trimmed, comment, trimmed_size);
+	}
 
 } // end deviceid_decode_mice
 
