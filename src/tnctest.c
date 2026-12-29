@@ -573,12 +573,13 @@ static void send_file (void)
 	}
 
 /*
- * Ask for disconnect.  Wait until complete.
+ * Ask for disconnect.  Wait until both report disconnected status.
  */
 
 	tnc_disconnect (0, 1);
 
-	timeout = 200;		// 20 sec should be generous.
+	timeout = 600;		// I saw a case where it took 30 seconds
+				// so try 60 to be safe.
 	int ready = 0;
 	while ( ! ready && timeout > 0) {
 	
@@ -702,12 +703,12 @@ static void bidirectional_data (void)
 	}
 
 /*
- * Ask for disconnect.  Wait until complete.
+ * Ask for disconnect.  Wait until both are have disconnected status.
  */
 
 	tnc_disconnect (0, 1);
 
-	timeout = 200;		// 20 sec should be generous.
+	timeout = 300;		// Observed 12 so 30 sec should be generous.
 	int ready = 0;
 	while ( ! ready && timeout > 0) {
 	
@@ -1112,17 +1113,27 @@ static void * tnc_thread_net (void *arg)
 		// We need treat the frames like a byte stream and extract lines.
 
 	      {
-	      static char linebuf[4096];
+	      static char linebuf[512];
 	      static int linelen = 0;
 
 	      for (char *p = data; *p != '\0'; p++) {
-	        linebuf[linelen++] = *p;
-	        linebuf[linelen] = '\0';
+
+	        // Change 0x0d to "\r" for display purposes.
+	        // I'm inconsistent with this.
+	        if (*p == 0x0d) {
+	          linebuf[linelen++] = '\\';
+	          linebuf[linelen++] = 'r';
+	          linebuf[linelen] = '\0';
+	        }
+	        else {
+	          linebuf[linelen++] = *p;
+	          linebuf[linelen] = '\0';
+	        }
 
 	        if (*p == 0x0d) {
 
 	          //printf ("N>>>my_index=%d\n", my_index);
-	          printf("%*s[R %.3f] %s\n", my_index*column_width, "", dnow-start_dtime, linebuf);
+	          //printf("%*s[T %.3f] %s\n", my_index*column_width, "", dnow-start_dtime, linebuf);
 
 	          process_rec_data (my_index, linebuf);
 
@@ -1280,6 +1291,11 @@ static void * tnc_thread_serial (void *arg)
 	//serial_port_write (serial_fd[my_index], cmd, strlen(cmd));
 	//SLEEP_MS (300);
 
+// We don't have a radio squelch signal.
+
+	strcpy (cmd, "carrier software\r");
+	serial_port_write (serial_fd[my_index], cmd, strlen(cmd));
+	SLEEP_MS (300);
 
 // Don't want to stop tty output when typing begins.
 
@@ -1372,12 +1388,13 @@ static void * tnc_thread_serial (void *arg)
 
 	    if (strncmp(result, "*** CONNECTED", 13) == 0) {
 	      is_connected[my_index] = 1;
-	      //printf ("DEBUG: is_connected[%d] = 1\n", my_index);
+	      // printf ("DEBUG: is_connected[%d] = 1\n", my_index);
 	    }
 
 	    if (strncmp(result, "*** DISCONNECTED", 16) == 0) {
 	      is_connected[my_index] = 0;
-	      //printf ("DEBUG: is_connected[%d] = 0\n", my_index);
+
+	      // printf ("DEBUG: is_connected[%d] = 0\n", my_index);
 	    }
 
 	    if (strncmp(result, "Not while connected", 19) == 0) {
