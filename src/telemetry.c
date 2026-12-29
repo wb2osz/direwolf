@@ -344,6 +344,17 @@ void telemetry_data_original (char *station, char *info, int quiet, char *output
 	  return;
 	}
 
+	// Hmmmm.  The term sequence number is used multiple times but,
+	// upon closer inspection, years later, the description has:
+	// "... Sequence Number is a 3-character value - typically a 3-digit number ..."
+	// I wonder if anyone ever used a non-numeric sequence value?
+	// I'm ignoring the obsolete special case of "MIC" appearing there.
+
+	// We are not enforcing the outdate rule about 3 digit data values, so
+	// why impose it for the sequence number?
+	// This code is written so it just looks for the comma field separator
+	// and would be quite happy with a much longer, or shorter, numeric string.
+
 	seq = atoi(p);
 	n = 0;
 	while ((p = strsep(&next,",")) != NULL) {
