@@ -242,7 +242,12 @@ void dlq_rec_frame (int chan, int subchan, int slice, packet_t pp, alevel_t alev
 	dw_printf ("dlq_rec_frame (chan=%d, pp=%p, ...)\n", chan, pp);
 #endif
 
-	assert (chan >= 0 && chan < MAX_TOTAL_CHANS);	// TOTAL to include virtual channels.
+
+	if (chan < 0 || chan > MAX_TOTAL_CHANS) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR:  dlq_rec_frame invalid channel %d. Please report this!\n", chan);
+	  return;
+	}
 
 	if (pp == NULL) {
 	  text_color_set(DW_COLOR_ERROR);
@@ -498,7 +503,8 @@ static void append_to_queue (struct dlq_item_s *pnew)
  *
  *		num_addr	- Number of addresses.  2 to 10.
  *
- *		chan		- Channel, 0 is first.
+ *		chan		- Channel, 0 is first.  Connected mode is allowed only
+ *				  for channels with internal modems.
  *
  *		client		- Client application instance.  We could have multiple
  *				  applications, all on the same channel, connecting
@@ -525,7 +531,11 @@ void dlq_connect_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LEN], int num
 	dw_printf ("dlq_connect_request (...)\n");
 #endif
 
-	assert (chan >= 0 && chan < MAX_RADIO_CHANS);
+	if (chan < 0 || chan >= MAX_RADIO_CHANS) {	// Channels with internal modems only.
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR:  dlq_connect_request invalid channel %d. Please report this!\n", chan);
+	  return;
+	}
 
 /* Allocate a new queue item. */
 
@@ -564,7 +574,8 @@ void dlq_connect_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LEN], int num
  *		num_addr	- Number of addresses.  2 to 10.
  *				  Only first two matter in this case.
  *
- *		chan		- Channel, 0 is first.
+ *		chan		- Channel, 0 is first.  Connected mode is allowed only
+ *				  on channels with internal modems.
  *
  *		client		- Client application instance.  We could have multiple
  *				  applications, all on the same channel, connecting
@@ -584,7 +595,11 @@ void dlq_disconnect_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LEN], int 
 	dw_printf ("dlq_disconnect_request (...)\n");
 #endif
 
-	assert (chan >= 0 && chan < MAX_RADIO_CHANS);
+	if (chan < 0 || chan >= MAX_RADIO_CHANS) {	// Channels with internal modems only.
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR:  dlq_disconnect_request invalid channel %d. Please report this!\n", chan);
+	  return;
+	}
 
 /* Allocate a new queue item. */
 
@@ -624,7 +639,8 @@ void dlq_disconnect_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LEN], int 
  *		num_addr	- Number of addresses.  Should be 2.
  *				  If more they will be ignored.
  *
- *		chan		- Channel, 0 is first.
+ *		chan		- Channel, 0 is first.  Connected mode is allowed only
+ *				  for channels with internal modems.
  *
  *		client		- Client application instance.  We could have multiple
  *				  applications, all on the same channel, connecting
@@ -648,7 +664,11 @@ void dlq_outstanding_frames_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LE
 	dw_printf ("dlq_outstanding_frames_request (...)\n");
 #endif
 
-	assert (chan >= 0 && chan < MAX_RADIO_CHANS);
+	if (chan < 0 || chan >= MAX_RADIO_CHANS) {	// Channels with internal modems only.
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR:  dlq_outstanding_frames_request invalid channel %d. Please report this!\n", chan);
+	  return;
+	}
 
 /* Allocate a new queue item. */
 
@@ -693,7 +713,8 @@ void dlq_outstanding_frames_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LE
  *				  Any digipeaters involved are remembered
  *				  from when the link was established.
  *
- *		chan		- Channel, 0 is first.
+ *		chan		- Channel, 0 is first.  Connected mode is allowed only
+ *				  for channels with internal modems.
  *
  *		client		- Client application instance.
  *
@@ -721,7 +742,11 @@ void dlq_xmit_data_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LEN], int n
 	dw_printf ("dlq_xmit_data_request (...)\n");
 #endif
 
-	assert (chan >= 0 && chan < MAX_RADIO_CHANS);
+	if (chan < 0 || chan >= MAX_RADIO_CHANS) {	// Channels with internal modems only.
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR:  dlq_xmit_data_request invalid channel %d. Please report this!\n", chan);
+	  return;
+	}
 
 /* Allocate a new queue item. */
 
@@ -761,7 +786,8 @@ void dlq_xmit_data_request (char addrs[AX25_MAX_ADDRS][AX25_MAX_ADDR_LEN], int n
  *
  * Inputs:	addr		- Callsign to [un]register.
  *
- *		chan		- Channel, 0 is first.
+ *		chan		- Channel, 0 is first.  Connected mode is allowed only for
+ *				  channels with internal modems.
  *
  *		client		- Client application instance.
  *
@@ -789,7 +815,11 @@ void dlq_register_callsign (char *addr, int chan, int client)
 	dw_printf ("dlq_register_callsign (%s, chan=%d, client=%d)\n", addr, chan, client);
 #endif
 
-	assert (chan >= 0 && chan < MAX_RADIO_CHANS);
+	if (chan < 0 || chan >= MAX_RADIO_CHANS) {	// Channels with internal modems only.
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR:  dlq_register_callsign invalid channel %d. Please report this!\n", chan);
+	  return;
+	}
 
 /* Allocate a new queue item. */
 
@@ -825,7 +855,11 @@ void dlq_unregister_callsign (char *addr, int chan, int client)
 	dw_printf ("dlq_unregister_callsign (%s, chan=%d, client=%d)\n", addr, chan, client);
 #endif
 
-	assert (chan >= 0 && chan < MAX_RADIO_CHANS);
+	if (chan < 0 || chan >= MAX_RADIO_CHANS) {	// Channels with internal modems only.
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("INTERNAL ERROR:  dlq_unregister_callsign invalid channel %d. Please report this!\n", chan);
+	  return;
+	}
 
 /* Allocate a new queue item. */
 

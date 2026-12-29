@@ -1849,11 +1849,29 @@ static THREAD_F cmd_listen_thread (void *arg)
 /*
  * Take some precautions to guard against bad data which could cause problems later.
  */
+
+// Discard command from user app if invalid channel number.
+// We can't just come around the read loop again (with continue) because there could
+// be a data part which needs to be discarded too.
+
+	int discard_data_part = 0;
+
 	if (cmd.hdr.portx < 0 || cmd.hdr.portx >= MAX_TOTAL_CHANS) {
 	  text_color_set(DW_COLOR_ERROR);
-	  dw_printf ("\nInvalid port number, %d, in command '%c', from AGW client application %d.\n",
+	  dw_printf ("\nInvalid channel number, %d, in command '%c', from AGW client application %d.\n",
 			cmd.hdr.portx, cmd.hdr.datakind, client);
-	  cmd.hdr.portx = 0;	// avoid subscript out of bounds, try to keep going.
+	  dw_printf ("Channel numbers must be in range of 0 through %d.\n", MAX_TOTAL_CHANS-1);
+	  discard_data_part = 1;
+	}
+	else if (cmd.hdr.datakind != '\0' &&
+			strchr("CcDdvXxY", cmd.hdr.datakind) != NULL &&
+			cmd.hdr.portx >= MAX_TOTAL_CHANS) {
+	  text_color_set(DW_COLOR_ERROR);
+	  dw_printf ("\nInvalid channel number, %d, in command '%c', from AGW client application %d.\n",
+			cmd.hdr.portx, cmd.hdr.datakind, client);
+	  dw_printf ("Connected mode commands C c D d v X x Y can only use the channels with internal modems.\n");
+	  dw_printf ("In this case, channel numbers must be in range of 0 through %d.\n", MAX_RADIO_CHANS-1);
+	  discard_data_part = 1;
 	}
 
 /*
@@ -1883,7 +1901,7 @@ static THREAD_F cmd_listen_thread (void *arg)
 
 	    dw_printf ("Closing connection.\n\n");
 	    client_disconnect (client);
-	    return (0);
+	    continue;
 	  }
 
 	  cmd.data[0] = '\0';
@@ -1896,10 +1914,17 @@ static THREAD_F cmd_listen_thread (void *arg)
 	      dw_printf ("Tried to read %d bytes but got only %d.\n", data_len, n);
 	      dw_printf ("Closing connection.\n\n");
 	      client_disconnect (client);
-	      return (0);
+	      continue;
 	    }
 	    if (n >= 0) {
 		cmd.data[n] = '\0';	// Tidy if we print for debug.
+	    }
+
+	    // If there was a bad channel number earlier, discard the data.
+	    // We should then be in a situation to read the next command.
+
+	    if (discard_data_part) {
+	      continue;
 	    }
 	  }
 
