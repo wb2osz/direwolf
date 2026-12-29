@@ -174,6 +174,19 @@ mice:
    model: TinyTrak4
    class: tracker
  
+ - suffix: "^A"
+   vendor: AxelStack LLC
+   model: APRS Connect
+   class: app
+   contact: support@aprsconnect.com
+
+ - suffix: "^L"
+   vendor: Fabrice, F4MLV
+   model: ESP32 LoRa Tracker LVGL-UI
+   class: tracker
+   os: embedded
+   contact: https://github.com/moricef
+
  - suffix: "^v"
    vendor: HinzTec
    model: anyfrog
@@ -211,7 +224,7 @@ mice:
 micelegacy:
  - prefix: ">"
    vendor: Kenwood
-   model: TH-D7A
+   model: TH-D7
    class: ht
    features:
      - messaging
@@ -271,6 +284,20 @@ tocalls:
    vendor: TAPR
    model: T-238+
    class: wx
+
+ - tocall: AP2BIG
+   vendor: yATOLYE / Murat OZ, TA2BI
+   model: AselGate
+   class: igate
+   os: embedded
+   contact: ta2bi.murat@gmail.com
+
+ - tocall: AP3GKD
+   vendor: Katsariotis Dimitris, SV3GKD
+   model: Arduino Digipeater
+   class: digi
+   os: embedded
+   contact: sv3gkd@yahoo.gr
 
  - tocall: AP3VSS
    vendor: Artur Schreiber, SP3VSS
@@ -333,6 +360,13 @@ tocalls:
    features:
      - messaging
 
+ - tocall: APALGD
+   vendor: QRV73.com
+   model: Digi APRS
+   class: app
+   os: Multiple
+   contact: fatih05onder@gmail.com
+
  - tocall: APALH*
    vendor: Retevis
 
@@ -345,6 +379,13 @@ tocalls:
    vendor: Retevis
    model: Ailunce HA2
    class: ht
+
+ - tocall: APALOC
+   vendor: Darion, BG7LZQ
+   model: APRSlocus
+   class: software
+   os: Multiple
+   contact: mc081208@163.com
 
  - tocall: APAM??
    vendor: Altus Metrum
@@ -424,6 +465,27 @@ tocalls:
    class: software
    os: Windows
 
+ - tocall: APB730
+   vendor: Bret Sanders, K6BAT
+   model: Beacon 73
+   class: app
+   os: ios
+   contact: bret@k6bat.com
+
+ - tocall: APBBSX
+   vendor: Lee, VA3XLC
+   model: XLC BBS
+   class: daemon
+   os: Multiple
+   contact: https://xlcbbs.cassar.tech/
+
+ - tocall: APBCNF
+   vendor: Daniel Redetzke, M0LII
+   model: BEACONFIRE
+   class: software
+   os: Multiple
+   contact: daniel@m0lii.com
+
  - tocall: APBK??
    vendor: PY5BK
    model: Bravo Tracker
@@ -457,6 +519,12 @@ tocalls:
 
  - tocall: APBT*
    vendor: BTECH
+   contact: support@baofengtech.com
+
+ - tocall: APBT50
+   vendor: BTECH
+   model: UV-50 PRO Mobile
+   class: rig
    contact: support@baofengtech.com
 
  - tocall: APBT62
@@ -540,6 +608,12 @@ tocalls:
    model: WinphoneAPRS
    class: app
 
+ - tocall: APCZMO
+   vendor: Cozmo, KM7DOS
+   model: CozmoAPRS
+   class: software
+   os: Multiple
+
  - tocall: APD5T?
    vendor: Geoffrey, F4FXL
    model: Open Source DStarGateway
@@ -566,10 +640,36 @@ tocalls:
    model: ircDDB Gateway
    class: dstar
 
+ - tocall: APDHUB
+   vendor: Jacob McSwain, KI5VMF
+   model: DMRHub
+   class: daemon
+   os: Multiple
+   contact: dmrhub@mcswain.dev
+
  - tocall: APDI??
    vendor: Bela, HA5DI
    model: DIXPRS
    class: software
+
+ - tocall: APDLPW
+   vendor: Philipp Weber, DL4PW
+   model: UV-K1/K5 V3 APRS Messenger
+   class: ht
+   os: embedded
+
+ - tocall: APDMPS
+   vendor: Douglas Pervine
+   model: DMP APRS Simulator
+   class: software
+   os: Linux/Unix
+
+ - tocall: APDMRZ
+   vendor: Radio Amateur Club Z37CPR
+   model: Z3DMR
+   class: app
+   os: Android
+   contact: https://z3dmr.com
 
  - tocall: APDNO?
    vendor: DO3SWW
@@ -594,6 +694,13 @@ tocalls:
    model: APRSdroid
    os: Android
    class: app
+
+ - tocall: APDRMO
+   vendor: BD3QID
+   model: APRSdroid Mod
+   class: app
+   os: Android
+   contact: https://github.com/nimenhagg/aprsdroid-ic705
 
  - tocall: APDS??
    vendor: SP9UOB
@@ -636,8 +743,29 @@ tocalls:
    class: software
    os: Linux/Unix
 
+ - tocall: APE32I
+   vendor: Hiperion
+   model: esp32idf_APRS
+   class: igate
+   os: embedded
+   contact: lu3vea@gmail.com
+
+ - tocall: APE3HC
+   vendor: Konrad, SP3KON
+   model: ESP32-HAM-CLOCK
+   class: gadget
+   os: embedded
+   contact: sp3kon@gmail.com
+
  - tocall: APE???
    model: Telemetry devices
+
+ - tocall: APEASY
+   vendor: VA3OSO
+   model: Easy APRS
+   class: app
+   os: Android
+   contact: w3bguru@gmail.com
 
  - tocall: APECAN
    vendor: KT5TK/DL7AD
@@ -715,6 +843,20 @@ tocalls:
    os: embedded
    contact: roel@kroes.com
 
+ - tocall: APEXRE
+   vendor: N2PWG
+   model: DESMA Remus
+   class: app
+   os: Android
+   contact: troylink@gmail.com
+
+ - tocall: APEXRO
+   vendor: N2PWG
+   model: DESMA Romulus
+   class: app
+   os: ios
+   contact: troylink@gmail.com
+
  - tocall: APFG??
    vendor: KP4DJT
    model: Flood Gage
@@ -750,6 +892,13 @@ tocalls:
    os: embedded
    contact: https://github.com/yo3gnd/flipper-zero-aprs-tx
 
+ - tocall: APFMLT
+   vendor: BG6HFD
+   model: FMO-LITE (NFM Over Internet Lite Version)
+   class: gadget
+   os: embedded
+   contact: bg6hfd@sltplan.com
+
  - tocall: APFMN?
    vendor: Thomas Beiderwieden, DL3EL
    model: FM-Funknetz HS Dashboard
@@ -778,6 +927,18 @@ tocalls:
    vendor: VK4FAST
    model: Graphic Data Terminal
 
+ - tocall: APGEMI
+   vendor: DB3FAT
+   model: APRS multi I-Gate
+   class: igate
+
+ - tocall: APGJJF
+   vendor: Jon Welch, G7JJF
+   model: G7JJF APRS Client
+   class: app
+   os: Android
+   contact: jon@g7jjf.com
+
  - tocall: APGKEY
    vendor: Mohammad Zaki, 9W2KEY
    model: 9W2KEY iGate
@@ -799,7 +960,13 @@ tocalls:
    model: NW5W Graywolf
    class: software
    os: Multiple
-   
+
+ - tocall: APHAMT
+   vendor: HamThings
+   model: HamThings
+   class: service
+   contact: https://hamthings.it
+
  - tocall: APHAX?
    vendor: PY2UEP
    model: SM2APRS SondeMonitor
@@ -810,6 +977,13 @@ tocalls:
    vendor: KF7EEL
    model: HBLink D-APRS Gateway
    class: software
+
+ - tocall: APHC01
+   vendor: HamTetra-CT
+   model: HamTetra-Core
+   class: daemon
+   os: Linux/Unix
+   contact: https://github.com/HamTetra-CT
 
  - tocall: APHH?
    vendor: Steven D. Bragg, KA9MVA
@@ -824,6 +998,13 @@ tocalls:
    vendor: Tapio Heiskanen, OH2TH
    model: APRS-IS Client for Athom Homey
    contact: oh2th@iki.fi
+
+ - tocall: APHNAV
+   vendor: RO Design Co.
+   model: HamNav Android Auto App
+   class: app
+   os: Android
+   contact: support@rodesign.com.tr
 
  - tocall: APHPIA
    vendor: HP3ICC
@@ -957,6 +1138,20 @@ tocalls:
    model: D-Star APJID2
    class: dstar
 
+ - tocall: APJMF1
+   vendor: Marcelo Ferreira, LU6JMF
+   model: AR-APRS
+   class: network
+   os: embedded
+   contact: marcelobrachile@gmail.com
+
+ - tocall: APJMF2
+   vendor: Marcelo Ferreira, LU6JMF
+   model: AR-LORA
+   class: network
+   os: embedded
+   contact: marcelobrachile@gmail.com
+
  - tocall: APJS??
    vendor: Peter Loveall, AE5PL
    model: javAPRSSrvr
@@ -985,6 +1180,11 @@ tocalls:
    vendor: Kenwood
    model: TH-D7
    class: ht
+
+ - tocall: APK103
+   vendor: Kenwood
+   model: TM-D750
+   class: rig
 
  - tocall: APK1??
    vendor: Kenwood
@@ -1018,11 +1218,30 @@ tocalls:
    class: app
    os: Android
 
+ - tocall: APKPGI
+   vendor: Alec Swinton, VK4AZ
+   model: Kelly Page
+   class: igate
+   os: browser
+
+ - tocall: APKPPR
+   vendor: Open Source, KP3M
+   model: KP4PRA TNC
+   class: daemon
+   os: Linux/Unix
+   contact: https://github.com/hebersoto/kp4pra
+
  - tocall: APKRAM
    vendor: kramstuff.com
    model: Ham Tracker
    class: app
    os: ios
+
+ - tocall: APKSXI
+   vendor: JR2TTA
+   model: KISAXI
+   class: software
+   os: Multiple
 
  - tocall: APKTY1
    vendor: Kirby Frugia, W7TTY
@@ -1048,6 +1267,20 @@ tocalls:
    contact: kv4pht@gmail.com
    features:
      - item-in-msg
+
+ - tocall: APLAB0
+   vendor: Walter Dunckel, K6ATV
+   model: LoRa Tracker Digipeater
+   class: tracker
+   os: embedded
+   contact: radiohound@gmail.com
+
+ - tocall: APLAB1
+   vendor: Walter Dunckel, K6ATV
+   model: PicoTrack
+   class: tracker
+   os: embedded
+   contact: radiohound@gmail.com
 
  - tocall: APLC??
    vendor: DL3DCW
@@ -1097,6 +1330,20 @@ tocalls:
    model: TROY LoRa Tracker/iGate
    os: embedded
    contact: ta3oer@gmail.com
+
+ - tocall: APLEST
+   vendor: Eawan, 9M2SES
+   model: ESP32 LoRa Tracker
+   class: tracker
+   os: embedded
+   contact: 9m2ses@gmail.com
+
+ - tocall: APLESW
+   vendor: Eawan, 9M2SES
+   model: ESP32 LoRa Weather Station
+   class: wx
+   os: embedded
+   contact: 9m2ses@gmail.com
 
  - tocall: APLETK
    vendor: DL5TKL
@@ -1171,6 +1418,26 @@ tocalls:
    model: LightAPRS Tracker
    class: tracker
 
+ - tocall: APLINK
+   vendor: HA8LHT
+   model: AirLynx APRS
+   class: software
+   os: Windows
+
+ - tocall: APLJRA
+   vendor: Manuel, EA7JRS
+   model: APRS LoRa+ for Android
+   class: app
+   os: Android
+   contact: https://github.com/EA7JRS/APRS-LoRa-Plus
+
+ - tocall: APLJRT
+   vendor: Manuel, EA7JRS
+   model: APRS LoRa+
+   class: tracker
+   os: embedded
+   contact: https://github.com/EA7JRS/APRS-LoRa-Plus
+
  - tocall: APLLO?
    vendor: HB4LO
    model: HAB BOT
@@ -1207,6 +1474,13 @@ tocalls:
    os: embedded
    contact: sq9p.peter@gmail.com
 
+ - tocall: APLPIK
+   vendor: Walter Dunckel, K6ATV
+   model: LoRa APRS Pi
+   class: digi
+   os: Linux/Unix
+   contact: radiohound@gmail.com
+
  - tocall: APLPS?
    vendor: Jose, XE3JAC
    model: ESP-32 LoRa
@@ -1227,15 +1501,15 @@ tocalls:
    contact: richonguzman@gmail.com
 
  - tocall: APLRM?
-   vendor: Railab Srl, IU2TZK
-   model: Railab LoRa board
+   vendor: Railab Srl, IU2SNX - IU2TZK
+   model: ResQMesh
    class: tracker
    os: embedded
    contact: support@railab.com
 
  - tocall: APLRS?
-   vendor: Railab Srl, IU2TZK
-   model: Railab LoRa board
+   vendor: Railab Srl, IU2SNX - IU2TZK
+   model: ResQMesh
    class: igate
    os: embedded
    contact: support@railab.com
@@ -1289,12 +1563,24 @@ tocalls:
    class: tracker
    contact: yo2ldk@yahoo.com
 
+ - tocall: APLVGL
+   vendor: Fabrice, F4MLV
+   model: ESP32 LoRa Tracker LVGL-UI
+   class: tracker
+   os: embedded
+   contact: https://github.com/moricef
+
  - tocall: APLXY1
    vendor: 2E0LXY
    model: 2E0LXY LoRa APRS iGate
    class: igate
    os: embedded
    contact: https://github.com/2E0LXY/2E0LXY-LoRa-APRS-iGate
+
+ - tocall: APLYNX
+   vendor: HA8LHT
+   model: AirLynx HAM
+   os: embedded
 
  - tocall: APLZA?
    vendor: Huang Xuewu, BD5HTY
@@ -1313,6 +1599,12 @@ tocalls:
    model: Meshtastic to APRS (mesh2aprs)
    class: daemon
    contact: johannes.leroux@gmail.com
+
+ - tocall: APM5AP
+   vendor: Minato Suzuki, JA1SJS
+   model: M5APRS
+   class: tracker
+   os: embedded
 
  - tocall: APMAA?
    vendor: Terje Husby, LA3MAA
@@ -1441,6 +1733,12 @@ tocalls:
    vendor: Kantronics
    model: KPC-9612
 
+ - tocall: APNAVP
+   vendor: Navprise
+   model: Ground Team
+   class: software
+   os: Windows
+
  - tocall: APNCM
    vendor: Keith Kaiser, WA0TJT
    model: Net Control Manager
@@ -1458,6 +1756,13 @@ tocalls:
    class: daemon
    os: Linux
    contact: GitHub - chevybowtie
+
+ - tocall: APNETC
+   vendor: Derek Rowland, NZ0P
+   model: APRS.NET APRS-IS CLI
+   class: software
+   os: Multiple
+   contact: admin@nz0p.com
 
  - tocall: APNIC4
    vendor: SQ5EKU
@@ -1507,6 +1812,13 @@ tocalls:
    vendor: MFJ
    model: TNC
 
+ - tocall: APNOCT
+   vendor: The Comms Channel, LLC
+   model: NOCT (Networked Off-grid Communications Terminal)
+   class: software
+   os: Linux
+   contact: thecommschannel@proton.me
+
  - tocall: APNP??
    vendor: PacComm
    model: TNC
@@ -1555,9 +1867,23 @@ tocalls:
    class: app
    os: ios
 
+ - tocall: APOBCN
+   vendor: K8OTY
+   model: OpenBeacon
+   class: software
+   os: Multiple
+   contact: https://github.com/sideout909/OpenBeacon
+
  - tocall: APOCSG
    vendor: N0AGI
    model: POCSAG
+
+ - tocall: APOCWA
+   vendor: 9M2OCW
+   model: aprsCW
+   class: app
+   os: Android
+   contact: 9m2ocw@gmail.com
 
  - tocall: APODOT
    vendor: Mike, NA7Q
@@ -1689,6 +2015,18 @@ tocalls:
  - tocall: APP6??
    model: APRSlib
 
+ - tocall: APPASP
+   vendor: BI4TES
+   model: FMO Passport
+   class: gadget
+   os: embedded
+
+ - tocall: APPC10
+   vendor: TA2WI
+   model: TA2WI Infrastructure & Mobile Devices
+   os: embedded
+   contact: osmangunr@gmail.com
+
  - tocall: APPCO?
    vendor: RadCommSoft, LLC
    model: PicoAPRSTracker
@@ -1746,6 +2084,12 @@ tocalls:
    model: KetaiTracker
    class: tracker
 
+ - tocall: APPYCM
+   vendor: Steve, M0SNZ
+   model: Pycom Radio Controller
+   class: software
+   os: Multiple
+
  - tocall: APPYTT
    vendor: Lorenzo "vash" IU1BOT
    model: PyttiAPRS
@@ -1793,11 +2137,38 @@ tocalls:
    model: APRSdos
    class: software
 
+ - tocall: APRAGT
+   vendor: Hüseyin Erhan Özkan, TA3HX
+   model: APRS-Agent
+   class: service
+   os: Linux/Unix
+   contact: ta3hx.radio@gmail.com
+
  - tocall: APRARX
    vendor: Open Source
    model: radiosonde_auto_rx
    class: software
    os: Linux/Unix
+
+ - tocall: APRASP
+   vendor: Hafizi Ruslan, 9M2FZY
+   model: RasPiAPRS
+   class: daemon
+   os: Linux/Unix
+   contact: https://github.com/HafiziRuslan/RasPiAPRS/issues
+
+ - tocall: APRCAC
+   vendor: Andreas Pachler, OE8APR
+   model: APRScaching
+   os: Multiple
+   contact: oe8apr@aprscaching.net
+
+ - tocall: APRDF?
+   vendor: RadioFoundry
+   model: RadioFoundry firmware
+   class: ht
+   os: embedded
+   contact: https://github.com/RadioFoundry/RadioFoundry
 
  - tocall: APREAL
    vendor: HA8LHT
@@ -1974,6 +2345,12 @@ tocalls:
    class: service
    contact: 9m2pju@hamradio.my
 
+ - tocall: APRPJL
+   vendor: Piju, 9M2PJU
+   model: 9M2PJU Bidirectional APRS To Email Bot
+   class: service
+   contact: 9m2pju@hamradio.my
+
  - tocall: APRPJM
    vendor: Piju, 9M2PJU
    model: APRSMY Net Bot
@@ -2052,6 +2429,19 @@ tocalls:
    os: Multiple
    contact: kn4mkb@aprstac.com
 
+ - tocall: APRTSQ
+   vendor: SQ3A
+   model: APRST
+   class: app
+   os: Multiple
+
+ - tocall: APRVCK
+   vendor: IU0VCK
+   model: RS41-VCK
+   class: tracker
+   os: embedded
+   contact: IU0VCK@gmail.com
+
  - tocall: APRX??
    vendor: Kenneth W. Finnegan, W6KWF
    model: Aprx
@@ -2115,11 +2505,24 @@ tocalls:
    class: wx
    os: embedded
 
+ - tocall: APSHRT
+   vendor: Patrick Narkinsky, NB8K
+   model: ShackRat
+   class: software
+   os: Multiple
+
  - tocall: APSIGK
    vendor: Henri Bergius, DF4HB
    model: Signal K APRS Plugin
    class: service
    contact: henri.bergius@iki.fi
+
+ - tocall: APSIK?
+   vendor: Zihao Meng, BI4KYG
+   model: SiKA APRS Suite
+   class: daemon
+   os: Multiple
+   contact: makisekurisu@sern.science
 
  - tocall: APSK63
    vendor: Chris Moulding, G4HYG
@@ -2161,6 +2564,48 @@ tocalls:
    model: Asterisk/app_rpt
    class: daemon
    os: Linux/Unix
+
+ - tocall: APSTKA
+   vendor: AxelStack LLC
+   model: APRS Connect (Android)
+   class: app
+   os: Android
+   contact: support@aprsconnect.com
+
+ - tocall: APSTKB
+   vendor: AxelStack LLC
+   model: APRS Connect (web)
+   class: software
+   os: browser
+   contact: support@aprsconnect.com
+
+ - tocall: APSTKI
+   vendor: AxelStack LLC
+   model: APRS Connect (iOS)
+   class: app
+   os: ios
+   contact: support@aprsconnect.com
+
+ - tocall: APSTKL
+   vendor: AxelStack LLC
+   model: APRS Connect (Linux)
+   class: software
+   os: Linux/Unix
+   contact: support@aprsconnect.com
+
+ - tocall: APSTKM
+   vendor: AxelStack LLC
+   model: APRS Connect (macOS)
+   class: software
+   os: macOS
+   contact: support@aprsconnect.com
+
+ - tocall: APSTKW
+   vendor: AxelStack LLC
+   model: APRS Connect (Windows)
+   class: software
+   os: Windows
+   contact: support@aprsconnect.com
 
  - tocall: APSTM?
    vendor: W7QO
@@ -2205,6 +2650,18 @@ tocalls:
    vendor: Byonics
    model: TinyTrak4
    class: tracker
+
+ - tocall: APTAAP
+   vendor: TA2AEC, TA3JO
+   model: TA-APRS
+   os: Windows
+   contact: ta2aec@gmail.com
+
+ - tocall: APTAIO
+   vendor: DB3FAT
+   model: All In One R3 APRS Tracker
+   class: tracker
+   os: embedded
 
  - tocall: APTB??
    vendor: BG5HHP
@@ -2257,6 +2714,13 @@ tocalls:
    vendor: TA5LVC
    model: TR80 APRS Tracker
    class: tracker
+
+ - tocall: APTNCS
+   vendor: Dave Berkompas, N5BA
+   model: tncstation
+   class: daemon
+   os: Linux/Unix
+   contact: david.berkompas@gmail.com
 
  - tocall: APTNG?
    vendor: Filip YU1TTN
@@ -2318,6 +2782,27 @@ tocalls:
    vendor: NW Digital Radio
    model: UDR
 
+ - tocall: APURSX
+   vendor: Rich Beckwith, WN0X
+   model: UPRSx
+   class: software
+   os: Windows
+   contact: rjbeckwith@gmail.com
+
+ - tocall: APUSKM
+   vendor: e04, JK1IFA
+   model: USKM
+   class: gadget
+   os: embedded
+   contact: ward-devise.8m@icloud.com
+
+ - tocall: APVCTR
+   vendor: SP3LSN
+   model: APRS Vector
+   class: app
+   os: Multiple
+   contact: sp3lsn@gmail.com
+
  - tocall: APVE??
    vendor: unknown
    model: EchoLink
@@ -2365,12 +2850,37 @@ tocalls:
    class: software
    os: Linux/Unix
 
+ - tocall: APWFD2
+   vendor: Kenneth W. Finnegan, W6KWF
+   model: Whiskey Fox Digi (TAPR TNC2)
+   class: digi
+   contact: kennethfinnegan2007@gmail.com
+
+ - tocall: APWFD?
+   vendor: Kenneth W. Finnegan, W6KWF
+   model: Whiskey Fox Digi
+   class: digi
+   contact: kennethfinnegan2007@gmail.com
+
+ - tocall: APWFDP
+   vendor: Kenneth W. Finnegan, W6KWF
+   model: Whiskey Fox Digi (AEA PK-88)
+   class: digi
+   contact: kennethfinnegan2007@gmail.com
+
  - tocall: APWHE?
    vendor: KF6UFO
    model: WX-Helios
    class: wx
    os: Linux
    contact: https://github.com/kf6ufo/kf6ufo-wx-helios
+
+ - tocall: APWLNK
+   vendor: K8OTY
+   model: WX-Link
+   class: wx
+   os: embedded
+   contact: https://github.com/sideout909/WX-Link
 
  - tocall: APWM??
    vendor: KJ4ERJ
@@ -2393,6 +2903,13 @@ tocalls:
    features:
      - messaging
      - item-in-msg
+
+ - tocall: APWXFW
+   vendor: Mikel Berrocal, EA2CW
+   model: WX2APRS forwarder
+   class: software
+   os: Linux
+   contact: ea2cw@gautxori.com
 
  - tocall: APWXS?
    vendor: Colin Cogle, W1DNS
