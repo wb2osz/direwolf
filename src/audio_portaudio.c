@@ -63,6 +63,7 @@
 #include "demod.h"		/* for alevel_t & demod_get_audio_level() */
 
 #include "portaudio.h"
+#include "audio_pa_queue.h"
 
 /* Audio configuration. */
 
@@ -72,16 +73,12 @@ static struct audio_s          *save_audio_config_p;
 
 static struct adev_s {
 
-	pthread_mutex_t input_mutex;
-	pthread_cond_t  input_cond;
+	struct pa_rx_queue rx;
+	double next_drop_report;
 
 	PaStream *inStream;
 	PaStreamParameters inputParameters;
 	int pa_input_device_number;
-	int no_of_input_channels;
-	int input_finished;
-	int input_pause;
-	int input_flush;
 
 	void *audio_in_handle;
 	int inbuf_size_in_bytes;	  /* number of bytes allocated */
@@ -120,7 +117,6 @@ static struct adev_s {
 // Originally 40.  Version 1.2, try 10 for lower latency.
 
 #define ONE_BUF_TIME 10
-#define SAMPLE_SILENCE 0
 
 #define PA_INPUT  1
 #define PA_OUTPUT 2
@@ -364,64 +360,19 @@ static void print_pa_devices(void)
 /*------------------------------------------------------------------
  * Port Audio Input Callback
  *----------------------------------------------------------------*/
-static int paInput16CB( const void *inputBuffer, void *outputBuffer,
+static int paInputCB( const void *inputBuffer, void *outputBuffer,
 					   unsigned long framesPerBuffer,
 					   const PaStreamCallbackTimeInfo* timeInfo,
 					   PaStreamCallbackFlags statusFlags,
 					   void *userData )
 {
 	struct adev_s *data = (struct adev_s *) userData;
-	const int16_t *rptr = (const int16_t *) inputBuffer;
-	size_t framesToCalc = 0;
-	size_t i = 0;
-	int finished = 0;
-	int word = 0;
-	size_t bytes_left = data->inbuf_size_in_bytes - data->inbuf_len;
-	size_t framesLeft = bytes_left / data->inbuf_bytes_per_frame;
-
-	(void) outputBuffer; /* Prevent unused variable warnings. */
+	(void) outputBuffer;
 	(void) timeInfo;
 	(void) statusFlags;
-	(void) userData;
 
-	if( framesLeft < framesPerBuffer ) {
-		framesToCalc = framesLeft;
-		finished = paComplete;
-	} else {
-		framesToCalc = framesPerBuffer;
-		finished = paContinue;
-	}
-
-	if( inputBuffer == NULL || data->input_flush) {
-		for(i = 0; i < framesToCalc; i++) {
-			data->inbuf_ptr[data->inbuf_len++] = SAMPLE_SILENCE;
-			data->inbuf_ptr[data->inbuf_len++] = SAMPLE_SILENCE;
-			if(data->no_of_input_channels == 2) {
-				data->inbuf_ptr[data->inbuf_len++] = SAMPLE_SILENCE;
-				data->inbuf_ptr[data->inbuf_len++] = SAMPLE_SILENCE;
-			}
-		}
-	} else {
-		for(i = 0; i < framesToCalc; i++) {
-			word = *rptr++;  /* left */
-			data->inbuf_ptr[data->inbuf_len++] = word & 0xff;
-			data->inbuf_ptr[data->inbuf_len++] = (word >> 8) & 0xff;
-
-			if(data->no_of_input_channels == 2) {
-				word = *rptr++;  /* right */
-				data->inbuf_ptr[data->inbuf_len++] = word & 0xff;
-				data->inbuf_ptr[data->inbuf_len++] = (word >> 8) & 0xff;
-			}
-		}
-	}
-
-	if((finished == paComplete) ||
-	   (data->inbuf_len >= data->inbuf_size_in_bytes)) {
-		pthread_cond_signal(&data->input_cond);
-		finished = data->input_finished;
-	}
-
-	return finished;
+	pa_rx_push(&data->rx, inputBuffer, framesPerBuffer, data->inbuf_bytes_per_frame);
+	return paContinue;
 }
 
 #if FOR_FUTURE_USE
@@ -662,9 +613,6 @@ int audio_open (struct audio_s *pa)
 					err = set_portaudio_params (a, &adev[a], pa, audio_in_name, audio_out_name);
 					if(err < 0) return -1;
 
-					pthread_mutex_init(&adev[a].input_mutex, NULL);
-					pthread_cond_init(&adev[a].input_cond, NULL);
-
 					pthread_mutex_init(&adev[a].output_mutex, NULL);
 					pthread_cond_init(&adev[a].output_cond, NULL);
 
@@ -763,9 +711,16 @@ int audio_open (struct audio_s *pa)
 			memset(adev[a].outbuf_ptr, clear_value, adev[a].outbuf_size_in_bytes);
 
 			if(adev[a].inStream) {
+				if (pa_rx_init(&adev[a].rx, adev[a].inbuf_size_in_bytes) != 0) {
+					dw_printf ("Could not initialize PortAudio input queue for device %d.\n", a);
+					return -1;
+				}
+				adev[a].next_drop_report = 0;
 				err = Pa_StartStream(adev[a].inStream);
 				if(err != paNoError) {
 					dw_printf ("Input stream start Error %s\n", Pa_GetErrorText(err));
+					pa_rx_destroy(&adev[a].rx);
+					return -1;
 				}
 			}
 
@@ -893,7 +848,7 @@ static int set_portaudio_params (int a, struct adev_s *dev, struct audio_s *pa, 
 	}
 
 	err = Pa_OpenStream(&dev->inStream,	&dev->inputParameters, NULL,
-						pa->adev[a].samples_per_sec, dev->inbuf_frames_per_buffer, 0, paInput16CB, dev );
+						pa->adev[a].samples_per_sec, dev->inbuf_frames_per_buffer, 0, paInputCB, dev );
 
 	if( err != paNoError ) {
 		dw_printf( "PortAudio OpenStream (input) Error: %s\n", Pa_GetErrorText(err));
@@ -909,7 +864,6 @@ static int set_portaudio_params (int a, struct adev_s *dev, struct audio_s *pa, 
 		return -1;
 	}
 
-	dev->input_finished  = paContinue;
 	dev->output_finished = paContinue;
 
 	return buffer_size;
@@ -940,8 +894,6 @@ __attribute__((hot))
 int audio_get (int a)
 {
 	int n;
-	int retries = 0;
-
 
 #if DEBUGx
 	text_color_set(DW_COLOR_DEBUG);
@@ -959,96 +911,41 @@ int audio_get (int a)
 			 */
 		case AUDIO_IN_TYPE_SOUNDCARD:
 
-			while (adev[a].inbuf_next >= adev[a].inbuf_len) {
+			if (adev[a].inbuf_next >= adev[a].inbuf_len) {
+				struct adev_s *d = &adev[a];
+				int interval = save_audio_config_p->statistics_interval;
+				int channels = d->inputParameters.channelCount;
+				int bytes = pa_rx_pop(&d->rx, d->inbuf_ptr);
+				if (bytes < 0)
+					return -1;
 
-				assert (adev[a].inStream != NULL);
-#if DEBUGx
-				text_color_set(DW_COLOR_DEBUG);
-				dw_printf ("audio_get(): readi asking for %d frames\n", adev[a].inbuf_size_in_bytes / adev[a].bytes_per_frame);
-#endif
-				if(adev[a].inbuf_len >= adev[a].inbuf_size_in_bytes) {
-					adev[a].inbuf_len = 0;
-					adev[a].inbuf_next = 0;
+				// demod_get_sample expects unsigned 8-bit or little-endian 16-bit PCM.
+				if (d->inputParameters.sampleFormat == paInt8) {
+					for (int i = 0; i < bytes; i++)
+						d->inbuf_ptr[i] ^= 0x80;
 				}
-
-				pthread_mutex_lock(&adev[a].input_mutex);
-				pthread_cond_wait(&adev[a].input_cond, &adev[a].input_mutex);
-				pthread_mutex_unlock(&adev[a].input_mutex);
-
-				n = adev[a].inbuf_len / adev[a].inbuf_bytes_per_frame;
-#if DEBUGx
-				text_color_set(DW_COLOR_DEBUG);
-				dw_printf ("audio_get(): readi asked for %d and got %d frames\n",
-						   adev[a].inbuf_size_in_bytes / adev[a].bytes_per_frame, n);
-#endif
-
-
-				if (n > 0) {
-
-					/* Success */
-
-					adev[a].inbuf_len = n * adev[a].inbuf_bytes_per_frame;		/* convert to number of bytes */
-					adev[a].inbuf_next = 0;
-
-	        			audio_stats (a, 
-						save_audio_config_p->adev[a].num_channels, 
-						n, 
-						save_audio_config_p->statistics_interval);
-
-				}
-				else if (n == 0) {
-
-					/* Didn't expect this, but it's not a problem. */
-					/* Wait a little while and try again. */
-
-					text_color_set(DW_COLOR_ERROR);
-					dw_printf ("[%s], Audio input got zero bytes\n", __func__);
-					SLEEP_MS(10);
-
-					adev[a].inbuf_len = 0;
-					adev[a].inbuf_next = 0;
-				}
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 				else {
-					/* Error */
-					// TODO: Needs more study and testing.
-
-					// TODO: print n.  should snd_strerror use n or errno?
-					// Audio input device error: Unknown error
-
-					text_color_set(DW_COLOR_ERROR);
-					dw_printf ("Audio input device %d error\n", a);
-
-	        			audio_stats (a, 
-						save_audio_config_p->adev[a].num_channels, 
-						0, 
-						save_audio_config_p->statistics_interval);
-
-					/* Try to recover a few times and eventually give up. */
-					if (++retries > 10) {
-						adev[a].inbuf_len = 0;
-						adev[a].inbuf_next = 0;
-						return (-1);
+					for (int i = 0; i < bytes; i += 2) {
+						unsigned char high = d->inbuf_ptr[i];
+						d->inbuf_ptr[i] = d->inbuf_ptr[i + 1];
+						d->inbuf_ptr[i + 1] = high;
 					}
-
-					if (n == -EPIPE) {
-
-						/* EPIPE means overrun */
-
-						//snd_pcm_recover (adev[a].audio_in_handle, n, 1);
-
-					}
-					else {
-						/* Could be some temporary condition. */
-						/* Wait a little then try again. */
-						/* Sometimes I get "Resource temporarily available" */
-						/* when the Update Manager decides to run. */
-
-						SLEEP_MS (250);
-						//snd_pcm_recover (adev[a].audio_in_handle, n, 1);
+				}
+#endif
+				d->inbuf_len = bytes;
+				d->inbuf_next = 0;
+				audio_stats(a, channels, bytes / d->inbuf_bytes_per_frame, interval);
+				// Keep diagnostics off the callback thread and rate-limit sustained overruns.
+				if (interval > 0 && atomic_load_explicit(&d->rx.dropped, memory_order_relaxed)) {
+					double now = dtime_monotonic();
+					if (now >= d->next_drop_report) {
+						unsigned drops = atomic_exchange_explicit(&d->rx.dropped, 0, memory_order_relaxed);
+						dw_printf ("ADEVICE%d dropped %u PortAudio input blocks.\n", a, drops);
+						d->next_drop_report = now + interval;
 					}
 				}
 			}
-
 			break;
 
 			/*
@@ -1298,9 +1195,8 @@ int audio_close (void)
 			audio_wait (a);
 			
 			if (adev[a].inStream != NULL) {
-				pthread_mutex_destroy(&adev[a].input_mutex);
-				pthread_cond_destroy(&adev[a].input_cond);
 				err |= (int) Pa_CloseStream(adev[a].inStream);
+				pa_rx_destroy(&adev[a].rx);
 			}
 			
 			if(adev[a].outStream != NULL) {

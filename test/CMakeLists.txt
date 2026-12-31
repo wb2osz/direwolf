@@ -136,6 +136,14 @@ if(WIN32 OR CYGWIN)
 endif()
 
 
+# Also run the PortAudio queue test on Linux without requiring PortAudio.
+if(APPLE OR FREEBSD OR LINUX)
+  add_executable(pa_rx_test pa_rx_test.c)
+  target_link_libraries(pa_rx_test PRIVATE Threads::Threads)
+  add_test(NAME pa_rx_queue COMMAND pa_rx_test)
+  set_tests_properties(pa_rx_queue PROPERTIES TIMEOUT 30)
+endif()
+
 # Unit test for inner digipeater algorithm
 list(APPEND dtest_SOURCES
   ${CUSTOM_SRC_DIR}/digipeater.c
