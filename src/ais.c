@@ -453,6 +453,14 @@ int ais_parse (char *sentence, int quiet, char *descr, int descr_size, char *mss
 
 // Verify number of filler bits.
 
+	if (fill_bits == NULL) {
+	  if ( ! quiet) {
+	    text_color_set (DW_COLOR_ERROR);
+            dw_printf("Filler bits is missing from AIS sentence.\n");
+	  }
+	  return (-1);
+	}
+
 	int nfill = atoi(fill_bits);
 	int nbytes = (plen * 6) / 8;
 
